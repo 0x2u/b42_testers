@@ -3,6 +3,7 @@
 #
 #   ./run_tests.sh                  tous les tests
 #   ./run_tests.sh strlen split     seulement ft_strlen et ft_split
+#   ./run_tests.sh --null [...]     idem avec des NULL en parametre (parties 2 et 3)
 #   LIBFT=/chemin/libft ./run_tests.sh   si ta libft n'est pas dans ../libft
 #
 # Les ft_*.c de ta libft sont recompiles ici (build/) avec
@@ -58,6 +59,12 @@ ar rcs "$BUILD/libft.a" "$BUILD"/obj/*.o 2>/dev/null || {
 echo
 
 # ---- 2. choix des tests ------------------------------------------------------
+TESTDIR="tests"
+if [ "$1" = "--null" ]; then
+	TESTDIR="tests/null"
+	shift
+	echo "Mode --null : NULL en parametre (hors sujet, evite les mauvaises surprises)"
+fi
 if [ $# -gt 0 ]; then
 	wanted=""
 	for a in "$@"; do wanted="$wanted ${a#ft_}"; done
@@ -70,8 +77,9 @@ passed=0
 failed=0
 skipped=0
 for name in $wanted; do
-	test_c="tests/test_ft_$name.c"
+	test_c="$TESTDIR/test_ft_$name.c"
 	if [ ! -f "$test_c" ]; then
+		[ "$TESTDIR" = "tests" ] || continue
 		printf "${RED}[ ?? ]${RESET} ft_%s : pas de test (%s)\n" "$name" "$test_c"
 		continue
 	fi

@@ -8,6 +8,7 @@ partie 3 listes). 43 fonctions, un fichier de test par fonction.
 ```sh
 ./run_tests.sh                 # toutes les fonctions
 ./run_tests.sh strlen split    # seulement ft_strlen et ft_split
+./run_tests.sh --null          # parties 2 et 3 avec des NULL en parametre (voir plus bas)
 LIBFT=/chemin/vers/libft ./run_tests.sh   # si ta libft n'est pas dans ../libft
 ```
 
@@ -44,8 +45,18 @@ Une fonction qui n'est pas encore dans ta libft est simplement marquee
 - `strncmp` et `memcmp` : seul le signe du resultat est compare (comme le
   dit le man). `signed-integer-overflow` est desactive dans UBSan (sinon
   l'`INT_MIN` de `ft_atoi` / `ft_itoa` est signale alors que tout le monde le fait).
-- Comportements indefinis non testes : pointeurs `NULL` en parametre,
-  chevauchement pour `memcpy`, depassement d'`int` dans `ft_atoi`.
+- Comportements indefinis non testes par defaut : pointeurs `NULL` en
+  parametre, chevauchement pour `memcpy`, depassement d'`int` dans `ft_atoi`.
+
+## Mode `--null` (hors sujet, pour eviter les mauvaises surprises)
+
+`./run_tests.sh --null` passe `NULL` aux fonctions des parties 2 et 3
+(`ft_substr`, `ft_strjoin`, `ft_split`, `ft_lstadd_back`, `ft_lstclear`,
+`ft_lstmap`...), la ou le sujet ne dit rien mais ou un correcteur peut essayer.
+Il verifie l'absence de plantage, et un retour `NULL` quand c'est le seul choix
+logique (`ft_substr(NULL, ...)`). Les fonctions de la partie 1 ne sont pas
+concernees : la vraie libc plante aussi sur `NULL`.
+Tests dans `tests/null/`.
 
 ## Ecrire / modifier un test
 

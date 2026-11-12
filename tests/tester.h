@@ -37,6 +37,8 @@
 /* CHECK_OUTPUT(appel, "x") ce que l'appel ecrit dans `fd` (un fichier temp)  */
 /* CHECK_OUTPUT_N(appel, octets, n)   idem avec des octets bruts              */
 /* CHECK_MALLOC_FAIL(appel, free)  fait echouer chaque malloc de l'appel      */
+/* NO_CRASH(appel)         l'appel ne doit pas planter (rien d'autre verifie)   */
+/* NO_CRASH_FREE(appel)    pareil, et libere le resultat (malloc ou NULL)      */
 /* info("c = %d", c)        precise le cas, affiche si le CHECK suivant rate  */
 
 # define CHECK(cond) \
@@ -70,6 +72,19 @@
 	} while (0)
 # define CHECK_OUTPUT(call, want) \
 	CHECK_OUTPUT_N(call, want, strlen(want))
+
+# define NO_CRASH(call) \
+	do \
+	{ \
+		call; \
+		check_bool(1, #call, __FILE__, __LINE__); \
+	} while (0)
+# define NO_CRASH_FREE(call) \
+	do \
+	{ \
+		free((void *)(call)); \
+		check_bool(1, #call, __FILE__, __LINE__); \
+	} while (0)
 
 /*
 ** Appelle `call` en faisant echouer le 1er malloc, puis le 2e, puis le 3e...

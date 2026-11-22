@@ -10,7 +10,7 @@ Chaque test est compile et lance pour plusieurs `BUFFER_SIZE`.
 ./run_tests.sh files pipe         # seulement ces tests
 ./run_tests.sh -b "1 42" stdin    # seulement ces BUFFER_SIZE
 ./run_tests.sh --ub               # BUFFER_SIZE=0 et -1 (hors sujet)
-GNL=/chemin/vers/gnl ./run_tests.sh   # par defaut : .. puis ../getnextline
+GNL=/chemin/vers/gnl ./run_tests.sh   # par defaut : le dossier d'ou tu lances le script
 ```
 
 BUFFER_SIZE testes : `1 2 3 5 10 42 100 1000 9999 10000000`.

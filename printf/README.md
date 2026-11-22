@@ -9,7 +9,7 @@ Un fichier de test par conversion, chaque appel est compare au vrai `printf`.
 ./run_tests.sh                 # Makefile + toutes les conversions
 ./run_tests.sh d x p           # seulement %d, %x et %p (ou percent, mix)
 ./run_tests.sh --ub            # cas hors sujet (voir plus bas)
-PRINTF=/chemin/vers/printf ./run_tests.sh   # par defaut : .. puis ../printf
+PRINTF=/chemin/vers/printf ./run_tests.sh   # par defaut : le dossier d'ou tu lances le script
 ```
 
 Prerequis : `cc` avec ASan.

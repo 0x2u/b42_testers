@@ -4,13 +4,14 @@
 #   ./run_tests.sh                  tous les tests
 #   ./run_tests.sh strlen split     seulement ft_strlen et ft_split
 #   ./run_tests.sh --null [...]     idem avec des NULL en parametre (parties 2 et 3)
-#   LIBFT=/chemin/libft ./run_tests.sh   si ta libft n'est pas dans ../libft
+#   LIBFT=/chemin/libft ./run_tests.sh   par defaut : le dossier d'ou tu lances le script
 #
 # Les ft_*.c de ta libft sont recompiles ici (build/) avec
 # -fsanitize=address,undefined : debordements, fuites, comportements
 # indefinis et free invalides sont detectes meme si le test "passe".
+# (sans libubsan, comme sur les PC de 42 : address seul, avec un avertissement)
 
-LIBFT="${LIBFT:-../libft}"
+LIBFT="${LIBFT:-$PWD}" # par defaut : le dossier d'ou tu lances le script (ta libft)
 BUILD="build"
 TIMEOUT=5
 
@@ -28,7 +29,26 @@ RED="\033[31m"
 YELLOW="\033[33m"
 RESET="\033[0m"
 
-SAN="-g -fsanitize=address,undefined -fno-sanitize=signed-integer-overflow -fno-sanitize-recover=all"
+# Sanitizers : seulement ceux que cette machine sait lier et lancer. Sur les PC de 42 libubsan manque, donc
+# -fsanitize=undefined ne se lie pas : on retombe sur address seul (puis sur rien), avec un avertissement.
+san_ok() {
+	probe="$(mktemp)" || return 1
+	printf 'int main(void){return 0;}\n' | cc -x c -fsanitize="$1" -o "$probe" - 2>/dev/null && "$probe" >/dev/null 2>&1
+	rc=$?
+	rm -f "$probe"
+	return $rc
+}
+if san_ok address,undefined; then
+	KINDS="address,undefined"
+elif san_ok address; then
+	KINDS="address"
+	printf "${YELLOW}UBSan indisponible ici (libubsan manquante) : seulement ASan, les comportements indefinis ne sont pas detectes${RESET}\n"
+else
+	KINDS=""
+	printf "${YELLOW}ASan/UBSan indisponibles ici : tests sans sanitizer, erreurs memoire et comportements indefinis non detectes${RESET}\n"
+fi
+SAN="-g"
+[ -n "$KINDS" ] && SAN="$SAN -fsanitize=$KINDS -fno-sanitize=signed-integer-overflow -fno-sanitize-recover=all"
 export ASAN_OPTIONS="allocator_may_return_null=1:max_malloc_fill_size=1048576:exitcode=42"
 export LSAN_OPTIONS="exitcode=42"
 export UBSAN_OPTIONS="print_stacktrace=1:exitcode=42"

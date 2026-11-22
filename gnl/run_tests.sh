@@ -6,7 +6,7 @@
 #   ./run_tests.sh files pipe            seulement ces tests
 #   ./run_tests.sh -b "1 42" [tests]     seulement ces BUFFER_SIZE
 #   ./run_tests.sh --ub                  BUFFER_SIZE=0 et negatif (hors sujet)
-#   GNL=/chemin ./run_tests.sh           si ton gnl n'est pas dans ..
+#   GNL=/chemin ./run_tests.sh           par defaut : le dossier d'ou tu lances le script
 #
 # Tes .c sont recompiles ici (build/) avec -fsanitize=address : debordements,
 # fuites, double free sont detectes meme si les lignes sont bonnes.
@@ -23,14 +23,28 @@ RED="\033[31m"
 YELLOW="\033[33m"
 RESET="\033[0m"
 
-SAN="-g -fsanitize=address -fno-sanitize-recover=all"
+# Sanitizer : seulement s'il se lie et se lance ici (sinon tests sans, avec un avertissement).
+san_ok() {
+	probe="$(mktemp)" || return 1
+	printf 'int main(void){return 0;}\n' | cc -x c -fsanitize="$1" -o "$probe" - 2>/dev/null && "$probe" >/dev/null 2>&1
+	rc=$?
+	rm -f "$probe"
+	return $rc
+}
+SAN="-g"
+if san_ok address; then
+	SAN="$SAN -fsanitize=address -fno-sanitize-recover=all"
+else
+	printf "${YELLOW}ASan indisponible ici : tests sans sanitizer, erreurs memoire non detectees${RESET}\n"
+fi
 export ASAN_OPTIONS="allocator_may_return_null=1:exitcode=42"
 export LSAN_OPTIONS="exitcode=42"
 
+START="$PWD" # le dossier d'ou tu lances le script (ton gnl)
 cd "$(dirname "$0")" || exit 1
 if [ -z "$GNL" ]; then
-	GNL=".."
-	for d in .. ../getnextline ../get_next_line ../gnl; do
+	GNL="$START"
+	for d in "$START" ../getnextline ../get_next_line ../gnl; do
 		[ -f "$d/get_next_line.h" ] && GNL="$d" && break
 	done
 fi

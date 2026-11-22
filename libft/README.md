@@ -9,10 +9,10 @@ partie 3 listes). 43 fonctions, un fichier de test par fonction.
 ./run_tests.sh                 # toutes les fonctions
 ./run_tests.sh strlen split    # seulement ft_strlen et ft_split
 ./run_tests.sh --null          # parties 2 et 3 avec des NULL en parametre (voir plus bas)
-LIBFT=/chemin/vers/libft ./run_tests.sh   # si ta libft n'est pas dans ../libft
+LIBFT=/chemin/vers/libft ./run_tests.sh   # par defaut : le dossier d'ou tu lances le script
 ```
 
-Prerequis : `cc` avec ASan/UBSan, et `libbsd` (`<bsd/string.h>`, `-lbsd`) pour
+Prerequis : `cc` avec ASan (et UBSan si libubsan est installee, sinon le testeur s'en passe en le disant), et `libbsd` (`<bsd/string.h>`, `-lbsd`) pour
 comparer `strlcpy`, `strlcat` et `strnstr` a la reference.
 
 Une fonction qui n'est pas encore dans ta libft est simplement marquee

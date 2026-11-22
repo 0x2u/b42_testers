@@ -5,7 +5,7 @@
 #   ./run_tests.sh                    tous les tests
 #   ./run_tests.sh d x p              seulement %d, %x et %p
 #   ./run_tests.sh --ub               cas hors sujet (NULL, "%" final...)
-#   PRINTF=/chemin ./run_tests.sh     si ton ft_printf n'est pas dans ..
+#   PRINTF=/chemin ./run_tests.sh     par defaut : le dossier d'ou tu lances le script
 #
 # Tes .c (y compris ceux du dossier libft/) sont recompiles ici (build/) avec
 # -fsanitize=address : debordements, fuites et acces memoire
@@ -22,17 +22,28 @@ RED="\033[31m"
 YELLOW="\033[33m"
 RESET="\033[0m"
 
-SAN="-g -fsanitize=address -fno-sanitize=signed-integer-overflow -fno-sanitize-recover=all"
+# Sanitizer : seulement s'il se lie et se lance ici (sinon tests sans, avec un avertissement).
+san_ok() {
+	probe="$(mktemp)" || return 1
+	printf 'int main(void){return 0;}\n' | cc -x c -fsanitize="$1" -o "$probe" - 2>/dev/null && "$probe" >/dev/null 2>&1
+	rc=$?
+	rm -f "$probe"
+	return $rc
+}
+SAN="-g"
+if san_ok address; then
+	SAN="$SAN -fsanitize=address -fno-sanitize=signed-integer-overflow -fno-sanitize-recover=all"
+else
+	printf "${YELLOW}ASan indisponible ici : tests sans sanitizer, erreurs memoire non detectees${RESET}\n"
+fi
 export ASAN_OPTIONS="allocator_may_return_null=1:exitcode=42"
 export LSAN_OPTIONS="exitcode=42"
 export UBSAN_OPTIONS="print_stacktrace=1:exitcode=42"
 
+START="$PWD" # le dossier d'ou tu lances le script (ton ft_printf)
 cd "$(dirname "$0")" || exit 1
 HERE="$(pwd)"
-if [ -z "$PRINTF" ]; then
-	PRINTF=".."
-	[ -f "$PRINTF/ft_printf.h" ] || PRINTF="../printf"
-fi
+PRINTF="${PRINTF:-$START}"
 if [ ! -f "$PRINTF/ft_printf.h" ]; then
 	printf "${RED}ft_printf.h introuvable dans %s${RESET} (PRINTF=chemin)\n" "$PRINTF"
 	exit 1

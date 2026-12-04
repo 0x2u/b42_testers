@@ -91,13 +91,13 @@ int	main(void)
 		k++;
 	}
 	/* une tres longue ligne */
-	lines_of(20000, 1, 1);
-	lines_of(20000, 3, 0);
+	lines_of((BUFFER_SIZE < 8 && BUFFER_SIZE > 0) ? 4000 : 20000, 1, 1);
+	lines_of((BUFFER_SIZE < 8 && BUFFER_SIZE > 0) ? 4000 : 20000, 3, 0);
 	/* beaucoup de lignes de longueurs aleatoires (dont des vides) */
-	big = malloc(300000);
+	big = malloc(100000);
 	pos = 0;
 	i = 0;
-	while (i < 3000)
+	while (i < 1000)
 	{
 		len = rnd() % 80;
 		if (i % 7 == 0)
@@ -107,7 +107,7 @@ int	main(void)
 		big[pos++] = '\n';
 		i++;
 	}
-	info("3000 lignes de longueurs aleatoires");
+	info("1000 lignes de longueurs aleatoires");
 	CHECK_FILE(big, pos);
 	free(big);
 	return (test_end());

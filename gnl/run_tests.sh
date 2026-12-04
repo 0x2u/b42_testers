@@ -1,29 +1,74 @@
 #!/bin/sh
-# run_tests.sh : verifie les regles du sujet, puis compile ton get_next_line
-# avec les sanitizers pour plusieurs BUFFER_SIZE et lance les tests.
+# run_tests.sh : verifie ton get_next_line (fichiers, header, regles du sujet), le compile avec les sanitizers
+# pour plusieurs BUFFER_SIZE, puis lance les tests.
 #
 #   ./run_tests.sh                       tous les tests, tous les BUFFER_SIZE
 #   ./run_tests.sh files pipe            seulement ces tests
 #   ./run_tests.sh -b "1 42" [tests]     seulement ces BUFFER_SIZE
+#   ./run_tests.sh -v [tests]            detaille : ce que fait chaque test, plus d'erreurs et de trace
 #   ./run_tests.sh --ub                  BUFFER_SIZE=0 et negatif (hors sujet)
 #   GNL=/chemin ./run_tests.sh           par defaut : le dossier d'ou tu lances le script
 #
-# Tes .c sont recompiles ici (build/) avec -fsanitize=address : debordements,
-# fuites, double free sont detectes meme si les lignes sont bonnes.
+# Etapes :
+#   1. sujet : noms de fichiers (casse comprise), header (compile seul, garde, prototype), compilation avec et sans
+#      -D BUFFER_SIZE, fonctions autorisees (read, malloc, free), pas de libft, pas de globale, README, depot
+#   2. tes .c sont recompiles ici (build/) avec -Wall -Wextra -Werror et -fsanitize=address,undefined
+#   3. chaque test est compile et lance pour chaque BUFFER_SIZE (en parallele) ; le resultat est affiche par test
 
-BUILD="build"
-TIMEOUT=20
+usage() {
+	sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+VERBOSE=0
+UB=0
 SIZES="1 2 3 5 10 42 100 1000 9999 10000000"
-TESTS="files stdin pipe errors read_little read_fail malloc_fail"
+TESTS="files stdin pipe special errors read_little read_fail malloc_fail big"
+wanted=""
+while [ $# -gt 0 ]; do
+	case "$1" in
+	-v | --verbose) VERBOSE=1 ;;
+	--ub) UB=1 ;;
+	-b)
+		[ $# -ge 2 ] || { echo "-b demande une liste : -b \"1 42\""; exit 2; }
+		SIZES="$(echo "$2" | tr ',' ' ')"
+		shift
+		;;
+	-h | --help)
+		usage
+		exit 0
+		;;
+	-*)
+		echo "option inconnue : $1 (voir --help)"
+		exit 2
+		;;
+	*) wanted="$wanted $1" ;;
+	esac
+	shift
+done
+
+TIMEOUT=20
 FILES="get_next_line.c get_next_line_utils.c get_next_line.h"
 ALLOWED="read malloc free"
+if [ "$VERBOSE" = 1 ]; then
+	MAX_SHOWN=8
+	MAX_DETAIL=999
+	MAX_SAN=40
+else
+	MAX_SHOWN=3
+	MAX_DETAIL=5
+	MAX_SAN=14
+fi
+export B42_MAX_SHOWN="$MAX_SHOWN"
 
 GREEN="\033[32m"
 RED="\033[31m"
 YELLOW="\033[33m"
+DIM="\033[2m"
 RESET="\033[0m"
 
-# Sanitizer : seulement s'il se lie et se lance ici (sinon tests sans, avec un avertissement).
+BUILD="build"
+
+# Sanitizers : seulement ceux que cette machine sait lier et lancer (sinon repli, avec un avertissement)
 san_ok() {
 	probe="$(mktemp)" || return 1
 	printf 'int main(void){return 0;}\n' | cc -x c -fsanitize="$1" -o "$probe" - 2>/dev/null && "$probe" >/dev/null 2>&1
@@ -31,14 +76,45 @@ san_ok() {
 	rm -f "$probe"
 	return $rc
 }
-SAN="-g"
-if san_ok address; then
-	SAN="$SAN -fsanitize=address -fno-sanitize-recover=all"
+if san_ok address,undefined; then
+	KINDS="address,undefined"
+elif san_ok address; then
+	KINDS="address"
+	printf "${YELLOW}UBSan indisponible ici (libubsan manquante) : seulement ASan${RESET}\n"
 else
-	printf "${YELLOW}ASan indisponible ici : tests sans sanitizer, erreurs memoire non detectees${RESET}\n"
+	KINDS=""
+	printf "${YELLOW}ASan/UBSan indisponibles ici : tests sans sanitizer, erreurs memoire non detectees${RESET}\n"
 fi
-export ASAN_OPTIONS="allocator_may_return_null=1:exitcode=42"
+SAN="-g"
+[ -n "$KINDS" ] && SAN="$SAN -fsanitize=$KINDS -fno-sanitize=signed-integer-overflow -fno-sanitize-recover=all"
+export ASAN_OPTIONS="allocator_may_return_null=1:exitcode=42:abort_on_error=0"
 export LSAN_OPTIONS="exitcode=42"
+export UBSAN_OPTIONS="print_stacktrace=1:exitcode=42"
+
+# Portabilite : Linux (GNU ld) et macOS (ld64 : pas de --wrap, symboles prefixes par _, parfois pas de timeout)
+OS="$(uname -s)"
+if [ "$OS" = "Darwin" ]; then
+	SYM="_"
+	# pas de --wrap : malloc/free/read sont renommes dans les .c compiles ici (les tiens et les tests) ; les vrais viennent de
+	# tests/real_wrap.c. Les wrappers comptent aussi les blocs jamais liberes : ASan ne detecte pas les fuites sur Mac.
+	WRAP="-Dmalloc=__wrap_malloc -Dfree=__wrap_free -Dread=__wrap_read"
+	WRAPLD="$BUILD/real_wrap.o"
+else
+	SYM=""
+	WRAP=""
+	WRAPLD="-Wl,--wrap=malloc -Wl,--wrap=read"
+fi
+if command -v timeout >/dev/null 2>&1; then
+	run_timeout() { timeout "$@"; }
+elif command -v gtimeout >/dev/null 2>&1; then
+	run_timeout() { gtimeout "$@"; }
+else
+	run_timeout() {
+		perl -e '$s = shift; $p = fork(); if (!$p) { exec @ARGV or exit 127 } $SIG{ALRM} = sub { kill 9, $p; waitpid $p, 0; exit 124 }; alarm $s; waitpid $p, 0; exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "$@"
+	}
+fi
+JOBS="$( (nproc || sysctl -n hw.ncpu || echo 4) 2>/dev/null | head -n 1)"
+case "$JOBS" in '' | *[!0-9]* | 0) JOBS=4 ;; esac
 
 START="$PWD" # le dossier d'ou tu lances le script (ton gnl)
 cd "$(dirname "$0")" || exit 1
@@ -48,146 +124,444 @@ if [ -z "$GNL" ]; then
 		[ -f "$d/get_next_line.h" ] && GNL="$d" && break
 	done
 fi
-if [ ! -f "$GNL/get_next_line.h" ]; then
-	printf "${RED}get_next_line.h introuvable dans %s${RESET} (GNL=chemin)\n" "$GNL"
+if [ ! -d "$GNL" ] || { [ ! -f "$GNL/get_next_line.h" ] && [ ! -f "$GNL/get_next_line.c" ]; }; then
+	printf "${RED}get_next_line.h / get_next_line.c introuvables dans %s${RESET} (GNL=chemin)\n" "$GNL"
 	exit 1
 fi
 GNL="$(cd "$GNL" && pwd)"
 
 TESTDIR="tests"
 GNL_FLAGS="-Wall -Wextra -Werror"
-if [ "$1" = "--ub" ]; then
+if [ "$UB" = 1 ]; then
 	TESTDIR="tests/ub"
 	GNL_FLAGS="-Wall -Wextra"
 	SIZES="0 -1"
 	TESTS="bs_zero"
-	shift
 fi
-if [ "$1" = "-b" ]; then
-	SIZES="$2"
-	shift 2
-fi
-[ $# -gt 0 ] && TESTS="$*"
+[ -n "$wanted" ] || wanted="$TESTS"
 
-ok() { printf "${GREEN}[ OK ]${RESET} %s\n" "$1"; }
-ko() { printf "${RED}[ KO ]${RESET} %s\n" "$1"; rules=$((rules + 1)); }
+# ---- petits outils ---------------------------------------------------------------
+pre=0
+pre_ko() {
+	printf "${RED}[ !! ]${RESET} %s\n" "$1"
+	pre=$((pre + 1))
+}
+
+short() {
+	awk -v p="$GNL/" '{ while ((i = index($0, p)) > 0) $0 = substr($0, 1, i - 1) substr($0, i + length(p)); print }'
+}
+
+# show_errors <fichier> <max> : les lignes "error" d'une sortie de compilateur, indentees
+show_errors() {
+	total=$(grep -c 'error:\|\*\*\*\|Error [0-9]' "$1")
+	if [ "$total" -gt 0 ]; then
+		grep 'error:\|\*\*\*\|Error [0-9]' "$1" | short | head -n "$2" | sed 's/^/        /'
+		[ "$total" -gt "$2" ] && printf '        ... et %d erreur(s) de plus\n' $((total - $2))
+	else
+		short <"$1" | head -n 5 | sed 's/^/        /'
+	fi
+}
+
+# describe <test.c> : ce que fait le test (premier commentaire) ; avec -v aussi un point par groupe de verifications
+describe() {
+	awk -v v="$VERBOSE" '
+		function clean(l) { sub(/^[ \t]*\/\*+[ \t]*/, "", l); sub(/^[ \t]*\*\*[ \t]?/, "", l); sub(/[ \t]*\*\/[ \t]*$/, "", l); return l }
+		!done && NR == 1 { inb = 1 }
+		inb && !done { t = t (t == "" ? "" : " ") clean($0); if ($0 ~ /\*\//) { done = 1; inb = 0; gsub(/  +/, " ", t); print substr(t, 1, 150) (length(t) > 150 ? "..." : "") } ; next }
+		v == 1 && /^[ \t]+\/\* .* \*\/[ \t]*$/ { n++; if (n <= 14) print "- " clean($0) }' "$1"
+}
+
+# decorate <sortie stderr du test> <test.c> : verifications KO + trace sanitizer condensee (lignes de TON code seulement)
+decorate() {
+	awk -v testc="$2" -v maxsan="$MAX_SAN" '
+	function base(p) { sub(/^.*\//, "", p); return p }
+	function section(ln,   i) { for (i = ln; i >= 1; i--) if (i in cm) return cm[i]; return "" }
+	function emit(l) { if (nsan < maxsan) print l; else cut++; nsan++ }
+	BEGIN {
+		while ((getline l < testc) > 0) {
+			n++; src[n] = l
+			if (l ~ /^[ \t]+\/\* .* \*\/[ \t]*$/) { c = l; sub(/^[ \t]*\/\* */, "", c); sub(/ *\*\/[ \t]*$/, "", c); cm[n] = c }
+		}
+	}
+	/^  .*KO.* [^ ]+\.c:[0-9]+ / {
+		print
+		if (match($0, /[A-Za-z0-9_.\/]+\.c:[0-9]+/)) {
+			loc = substr($0, RSTART, RLENGTH); sub(/^.*:/, "", loc)
+			s = section(loc + 0); if (s != "") print "       groupe   : " s
+		}
+		inko = 1; next
+	}
+	inko && /^       / { print; next }
+	/^  \.\.\. et / { print; next }
+	/^  fuite / || /^             / { print; next }
+	/^  .*KO.* get_next_line bloque/ { print; inko = 1; next }
+	{ inko = 0 }
+	/ERROR: (Address|Leak)Sanitizer/ {
+		t = $0; sub(/^.*ERROR: /, "", t); sub(/ on (unknown )?address.*$/, "", t); sub(/ \(pc .*$/, "", t)
+		emit("sanitizer : " t); frames = 0; testframe = 0
+		if (t ~ /Leak/) emit("            (chaque malloc doit avoir son free, y compris quand read ou malloc echoue)")
+		next
+	}
+	/runtime error:/ {
+		if (match($0, /[^ \/]+\.c:[0-9]+:[0-9]+: runtime error: .*/)) emit("sanitizer : " substr($0, RSTART, RLENGTH))
+		frames = 0; testframe = 0; next
+	}
+	/(allocated by thread|freed by thread)/ {
+		t = ($0 ~ /freed by/) ? "libere par :" : "alloue par :"
+		emit("            " t); frames = 0; testframe = 0; next
+	}
+	/^[ \t]*(READ|WRITE) of size/ { t = $0; sub(/^[ \t]*/, "", t); sub(/ at 0x.*$/, "", t); emit("            " t); next }
+	/(Direct|Indirect) leak of/ { t = $0; sub(/^[ \t]*/, "", t); sub(/ allocated from:.*$/, "", t); if (++leaks <= 3) emit("            " t); frames = 0; next }
+	/AddressSanitizer: stack-overflow/ { emit("            pile epuisee : un buffer de BUFFER_SIZE octets sur la pile ? utilise malloc") ; next }
+	/^[ \t]*#[0-9]+ 0x[0-9a-f]+ in / {
+		t = $0; sub(/^[ \t]*#[0-9]+ 0x[0-9a-f]+ in /, "", t)
+		fn = t; sub(/ .*$/, "", fn)
+		loc = t; sub(/^[^ ]+ /, "", loc); if (loc ~ /:[0-9]+:[0-9]+$/) sub(/:[0-9]+$/, "", loc); loc = base(loc)
+		if (loc ~ /^test_[a-z_0-9]*\.c:[0-9]+/) {
+			if (!testframe) {
+				testframe = 1
+				ln = loc; sub(/^.*:/, "", ln); code = src[ln + 0]; sub(/^[ \t]*/, "", code)
+				emit("              appele par " loc ((ln + 0) in src ? "  " code : ""))
+			}
+		} else if (loc ~ /\.c:[0-9]+$/) {
+			if (frames++ < 4) emit("              dans " fn "  (" loc ")")
+		}
+		next
+	}
+	/^[ \t]*(SUMMARY|AddressSanitizer can not)/ { if (nsan == 0) emit("sanitizer : " $0); next }
+	END { if (cut > 0) print "        (... " cut " lignes de trace de plus : -v)" }' "$1"
+}
+
+# lev + norm : noms de fichiers proches (ex. get_next_line_util.c)
+names_check() { # liste attendue (1 par ligne) dans $1, listing du dossier dans $2
+	awk '
+	function lev(a, b,   i, j, la, lb, c, m) {
+		la = length(a); lb = length(b)
+		for (i = 0; i <= la; i++) d[i, 0] = i
+		for (j = 0; j <= lb; j++) d[0, j] = j
+		for (i = 1; i <= la; i++) for (j = 1; j <= lb; j++) {
+			c = (substr(a, i, 1) == substr(b, j, 1)) ? 0 : 1
+			m = d[i - 1, j] + 1
+			if (d[i, j - 1] + 1 < m) m = d[i, j - 1] + 1
+			if (d[i - 1, j - 1] + c < m) m = d[i - 1, j - 1] + c
+			d[i, j] = m
+		}
+		return d[la, lb]
+	}
+	function norm(f) { f = tolower(f); sub(/\.[^.]*$/, "", f); gsub(/_/, "", f); return f }
+	FNR == NR { ne++; expd[ne] = $0; isexp[$0] = 1; next }
+	{ nd++; ent[nd] = $0; have[$0] = 1; low[tolower($0)] = $0 }
+	END {
+		for (i = 1; i <= ne; i++) {
+			e = expd[i]
+			if (e in have) continue
+			if (tolower(e) in low) { print "CASE\t" low[tolower(e)] "\t" e; fixed[low[tolower(e)]] = 1; continue }
+			missing[++nm] = e
+			print "MISSING\t" e
+		}
+		for (k = 1; k <= nd; k++) {
+			f = ent[k]
+			if (f in isexp || f in fixed) continue
+			if (f !~ /\.(c|C|h|H)$/) continue
+			best = ""; bd = 99
+			for (i = 1; i <= nm; i++) {
+				e = missing[i]
+				if ((e ~ /\.c$/) != (f ~ /\.[cC]$/)) continue
+				dd = lev(norm(f), norm(e))
+				if (dd < bd) { bd = dd; best = e }
+			}
+			if (best != "" && bd <= 3) print "SIMILAR\t" f "\t" best
+		}
+	}' "$1" "$2"
+}
 
 rm -rf "$BUILD"
-mkdir -p "$BUILD"
+mkdir -p "$BUILD/plain" "$BUILD/err"
+printf "get_next_line_test  %s  ${DIM}(sanitizers : %s)${RESET}\n" "$GNL" "${KINDS:-aucun}"
 
-# ---- 1. les regles du sujet ----------------------------------------------------
-echo "Sujet"
-rules=0
-srcs=""
+# ---- 1. le sujet -----------------------------------------------------------------
+if [ "$UB" = 0 ]; then
+	for f in $FILES; do echo "$f"; done >"$BUILD/expected.txt"
+	ls -1A "$GNL" >"$BUILD/dir.txt"
+	names_check "$BUILD/expected.txt" "$BUILD/dir.txt" >"$BUILD/names.txt"
+	while IFS="$(printf '\t')" read -r kind a b; do
+		case "$kind" in
+		MISSING) pre_ko "$a : absent a la racine de $GNL" ;;
+		CASE) pre_ko "$a : mauvaise casse, doit s'appeler $b (marche sur Mac, casse sur Linux / PC de 42)" ;;
+		SIMILAR) pre_ko "$a : ressemble a $b (absent) : mauvais nom de fichier ?" ;;
+		esac
+	done <"$BUILD/names.txt"
+fi
+
+SRCS=""
 for f in $FILES; do
-	if [ -f "$GNL/$f" ]; then
-		case "$f" in *.c) srcs="$srcs $GNL/$f" ;; esac
-	else
-		ko "$f manquant a la racine"
-	fi
+	case "$f" in *.c) [ -f "$GNL/$f" ] && SRCS="$SRCS $GNL/$f" ;; esac
 done
-[ -n "$srcs" ] || exit 1
-if grep -q "get_next_line[[:space:]]*(" "$GNL/get_next_line.h"; then
-	ok "get_next_line.h contient le prototype"
-else
-	ko "get_next_line.h ne contient pas le prototype de get_next_line"
+# un fichier mal nomme (casse, faute) est quand meme compile, pour que les tests puissent tourner (l'erreur de nom est signalee plus haut)
+if [ -f "$BUILD/names.txt" ]; then
+	for f in $(awk -F'\t' '($1 == "SIMILAR" || $1 == "CASE") && $2 ~ /\.[cC]$/ { print $2 }' "$BUILD/names.txt"); do
+		SRCS="$SRCS $GNL/$f"
+	done
+fi
+if [ -z "$SRCS" ]; then
+	printf "${RED}Aucun .c a tester (get_next_line.c / get_next_line_utils.c)${RESET}\n"
+	exit 1
 fi
 
-# sans -D BUFFER_SIZE, puis avec : les deux doivent compiler sans warning
-mkdir -p "$BUILD/nobs"
-if (cd "$BUILD/nobs" && cc -Wall -Wextra -Werror -I"$GNL" -c $srcs 2>"../err.txt"); then
-	ok "compile sans -D BUFFER_SIZE"
-else
-	ko "ne compile pas sans -D BUFFER_SIZE (valeur par defaut avec #ifndef ?)"
-	sed 's/^/        /' "$BUILD/err.txt" | head -n 15
-fi
-mkdir -p "$BUILD/plain"
-if (cd "$BUILD/plain" && cc -Wall -Wextra -Werror -D BUFFER_SIZE=42 -I"$GNL" \
-	-c $srcs 2>"../err.txt"); then
-	ok "compile avec -Wall -Wextra -Werror -D BUFFER_SIZE=42"
-	# fonctions externes : seulement read, malloc, free
-	bad=$(nm -u "$BUILD"/plain/*.o | awk 'NF == 2 {print $2}' | sort -u | while read -r s; do
-		case " $ALLOWED __stack_chk_fail " in *" $s "*) continue ;; esac
-		nm "$BUILD"/plain/*.o | grep -q " T $s\$" || echo "$s"
-	done | tr '\n' ' ')
-	if [ -z "$bad" ]; then
-		ok "fonctions externes : seulement $ALLOWED"
-	else
-		ko "fonctions interdites : $bad(autorisees : $ALLOWED)"
+if [ "$UB" = 0 ]; then
+	hdr_ok=0
+	if [ -f "$GNL/get_next_line.h" ]; then
+		hdr_ok=1
+		printf '#include "get_next_line.h"\nint main(void) { return 0; }\n' >"$BUILD/hdr1.c"
+		printf '#include "get_next_line.h"\n#include "get_next_line.h"\nint main(void) { return 0; }\n' >"$BUILD/hdr2.c"
+		if ! cc -fsyntax-only -I"$GNL" "$BUILD/hdr1.c" 2>"$BUILD/err/hdr1.txt"; then
+			hdr_ok=0
+			pre_ko "get_next_line.h : ne compile pas tout seul (il doit inclure ce dont il a besoin : stddef.h pour size_t...)"
+			show_errors "$BUILD/err/hdr1.txt" 3
+		elif ! cc -fsyntax-only -I"$GNL" "$BUILD/hdr2.c" 2>"$BUILD/err/hdr2.txt"; then
+			pre_ko "get_next_line.h : inclus 2 fois il ne compile plus (garde d'inclusion #ifndef / #define / #endif manquante)"
+			show_errors "$BUILD/err/hdr2.txt" 2
+		fi
+		if [ "$hdr_ok" = 1 ]; then
+			if ! grep -v '^[[:space:]]*\(/\*\|\*\)' "$GNL/get_next_line.h" | grep -q 'get_next_line[[:space:]]*('; then
+				pre_ko "get_next_line.h : le prototype de get_next_line manque (attendu : char *get_next_line(int fd);)"
+			else
+				printf '#include "get_next_line.h"\nint main(void)\n{\n\treturn (!__builtin_types_compatible_p(__typeof__(get_next_line), char *(int)));\n}\n' >"$BUILD/proto.c"
+				if cc -w -I"$GNL" "$BUILD/proto.c" -o "$BUILD/proto" 2>/dev/null && ! "$BUILD/proto"; then
+					found=$(grep -v '^[[:space:]]*\(/\*\|\*\)' "$GNL/get_next_line.h" | grep 'get_next_line[[:space:]]*(' | head -n 1 | tr -s ' \t' '  ' | sed 's/^ //')
+					pre_ko "get_next_line.h : prototype different du sujet : attendu  char *get_next_line(int), trouve  $found"
+				fi
+			fi
+		fi
 	fi
-	# variables globales : symboles de donnees sans '.' (les static locales
-	# a une fonction s'appellent nom.0 dans nm et sont autorisees)
-	glob=$(nm "$BUILD"/plain/*.o | awk '$2 ~ /^[BbDdCcGgSs]$/ && $3 !~ /\./ {print $3}' \
-		| sort -u | tr '\n' ' ')
-	if [ -z "$glob" ]; then
-		ok "pas de variable globale"
-	else
-		ko "variables globales interdites : $glob"
+
+	# sans -D BUFFER_SIZE, puis avec : les deux doivent compiler sans warning
+	mkdir -p "$BUILD/nobs" "$BUILD/plain"
+	if ! (cd "$BUILD/nobs" && cc -Wall -Wextra -Werror -I"$GNL" -c $SRCS 2>"../err/nobs.txt"); then
+		pre_ko "ne compile pas sans -D BUFFER_SIZE (valeur par defaut dans le .h avec #ifndef BUFFER_SIZE ?)"
+		show_errors "$BUILD/err/nobs.txt" 3
 	fi
-else
-	ko "ne compile pas avec -Wall -Wextra -Werror -D BUFFER_SIZE=42"
-	sed 's/^/        /' "$BUILD/err.txt" | head -n 15
+	if (cd "$BUILD/plain" && cc -Wall -Wextra -Werror -D BUFFER_SIZE=42 -I"$GNL" -c $SRCS 2>"../err/plain.txt"); then
+		# fonctions externes : seulement read, malloc, free
+		nm -u "$BUILD"/plain/*.o 2>/dev/null | awk 'NF >= 1 && $NF !~ /:$/ { print $NF }' | sed "s/^$SYM//" | sort -u >"$BUILD/undef.txt"
+		nm "$BUILD"/plain/*.o 2>/dev/null | awk '$2 == "T" { print $3 }' | sed "s/^$SYM//" | sort -u >"$BUILD/defd.txt"
+		bad=""
+		for s in $(cat "$BUILD/undef.txt"); do
+			case " $ALLOWED " in *" $s "*) continue ;; esac
+			case "$s" in _stack_chk* | __stack_chk* | stack_chk*) continue ;; esac
+			grep -qx "$s" "$BUILD/defd.txt" && continue
+			bad="$bad $s"
+		done
+		if [ -n "$bad" ]; then
+			extra=""
+			case "$bad" in *lseek*) extra=" (lseek est interdit)" ;; esac
+			pre_ko "fonction(s) interdite(s) :$bad$extra : seulement $ALLOWED sont autorisees"
+		fi
+		# variables globales : donnees non locales a une fonction ('.' dans le nom = static dans une fonction, autorisee)
+		glob=$(nm "$BUILD"/plain/*.o 2>/dev/null | awk '$2 ~ /^[BbDdCc]$/ { n = $3; sub(/^_/, "", n); if (n !~ /\./ && n !~ /^(ltmp|l_|L_|L)/) printf "%s ", n }')
+		[ -z "$glob" ] || pre_ko "variable(s) globale(s) interdite(s) : $glob(une static DANS la fonction est autorisee)"
+	else
+		pre_ko "ne compile pas avec -Wall -Wextra -Werror -D BUFFER_SIZE=42"
+		show_errors "$BUILD/err/plain.txt" 4
+	fi
+	# libft interdite
+	if grep -qE '#[[:space:]]*include[[:space:]]*"[^"]*libft' "$GNL"/*.c "$GNL"/*.h 2>/dev/null || [ -d "$GNL/libft" ]; then
+		pre_ko "la libft est interdite dans ce projet (include \"libft.h\" ou dossier libft/ trouve)"
+	fi
+	# depot : fichiers hors sujet versionnes
+	if git -C "$GNL" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+		extra=$(git -C "$GNL" ls-files . | grep -v -E '^(get_next_line(_utils)?(_bonus)?\.[ch]|get_next_line_bonus_utils\.c|get_next_line_bonus\.h|README\.md|\.gitignore)$' | tr '\n' ' ')
+		[ -z "$extra" ] || pre_ko "fichiers versionnes hors sujet (seuls get_next_line.c, get_next_line_utils.c, get_next_line.h, README.md) : $extra"
+	fi
+	# README
+	if [ ! -f "$GNL/README.md" ]; then
+		pre_ko "README.md absent (obligatoire a la racine)"
+	else
+		first=$(head -n 1 "$GNL/README.md")
+		case "$first" in
+		'*This activity has been created as part of the 42 curriculum by '*'*' | '_This activity has been created as part of the 42 curriculum by '*'_') ;;
+		*) pre_ko "README.md : la 1re ligne doit etre en italique : *This activity has been created as part of the 42 curriculum by <login>.*" ;;
+		esac
+		for sec in Description Instructions Resources; do
+			grep -Eqi "^#+[[:space:]]*$sec" "$GNL/README.md" || pre_ko "README.md : section \"$sec\" absente"
+		done
+		grep -Eqi 'algorithm|algorithme' "$GNL/README.md" || pre_ko "README.md : l'explication et la justification de l'algorithme manquent (obligatoire pour gnl)"
+	fi
+	[ "$pre" -eq 0 ] && printf "${GREEN}[ OK ]${RESET} sujet : fichiers, header, compile avec et sans BUFFER_SIZE, read/malloc/free seulement, pas de globale ni de libft, README\n"
 fi
 echo
 
-# ---- 2. pour chaque BUFFER_SIZE : compilation + tests ------------------------
+# ---- 2. un build par BUFFER_SIZE, puis tous les tests, en parallele ---------------
+[ "$OS" = "Darwin" ] && cc -c tests/real_wrap.c -o "$BUILD/real_wrap.o"
+export SAN WRAP WRAPLD GNL GNL_FLAGS SRCS BUILD TESTDIR TIMEOUT
+cat >"$BUILD/bs_one.sh" <<'EOF'
+#!/bin/sh
+bs="$1"
+dir="$BUILD/bs_$bs"
+mkdir -p "$dir"
+if (cd "$dir" && cc $GNL_FLAGS $SAN $WRAP -D BUFFER_SIZE="$bs" -I"$GNL" -c $SRCS 2>err.txt); then
+	: >"$dir/ok"
+fi
+EOF
+printf '%s\n' $SIZES | xargs -n 1 -P "$JOBS" sh "$BUILD/bs_one.sh"
+
+cat >"$BUILD/test_one.sh" <<'EOF'
+#!/bin/sh
+bs="$1"
+name="$2"
+dir="$BUILD/bs_$bs"
+test_c="$TESTDIR/test_$name.c"
+[ -f "$dir/ok" ] || exit 0
+[ -f "$test_c" ] || exit 0
+bin="$dir/test_$name"
+if cc -Wall -Wextra -Wno-unused-function -Wno-unused-result $SAN $WRAP -D BUFFER_SIZE="$bs" -I"$GNL" -Itests \
+	"$test_c" "$dir"/*.o $WRAPLD -o "$bin" 2>"$dir/cc_$name.txt"; then
+	echo 0 >"$dir/cc_$name"
+	if command -v timeout >/dev/null 2>&1; then T=timeout; elif command -v gtimeout >/dev/null 2>&1; then T=gtimeout; else T=""; fi
+	# pile limitee a 8 Mo comme sur les postes de 42 : un buffer de BUFFER_SIZE octets sur la pile plante avec 10000000
+	if [ -n "$T" ]; then
+		(ulimit -s 8192 2>/dev/null; "$T" "$TIMEOUT" "$bin" >"$dir/out_$name.txt" 2>"$dir/err_$name.txt" </dev/null)
+	else
+		(ulimit -s 8192 2>/dev/null; perl -e '$s = shift; $p = fork(); if (!$p) { exec @ARGV or exit 127 } $SIG{ALRM} = sub { kill 9, $p; waitpid $p, 0; exit 124 }; alarm $s; waitpid $p, 0; exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "$TIMEOUT" "$bin" >"$dir/out_$name.txt" 2>"$dir/err_$name.txt" </dev/null)
+	fi
+	echo $? >"$dir/code_$name"
+else
+	echo 1 >"$dir/cc_$name"
+fi
+EOF
+for name in $wanted; do
+	[ -f "$TESTDIR/test_$name.c" ] || continue
+	for bs in $SIZES; do printf '%s %s\n' "$bs" "$name"; done
+done | xargs -n 2 -P "$JOBS" sh "$BUILD/test_one.sh"
+
+# un BUFFER_SIZE qui ne compile pas : une seule fois (par erreur identique), pas une fois par test
+badbs=""
+: >"$BUILD/badgroups.txt"
+for bs in $SIZES; do
+	if [ ! -f "$BUILD/bs_$bs/ok" ]; then
+		badbs="$badbs $bs"
+		key=$(grep 'error:' "$BUILD/bs_$bs/err.txt" | head -n 1 | short)
+		printf '%s\t%s\n' "${key:-erreur}" "$bs" >>"$BUILD/badgroups.txt"
+	fi
+done
+if [ -n "$badbs" ]; then
+	awk -F'\t' '{ if (!($1 in seen)) { seen[$1] = 1; order[++n] = $1; first[$1] = $2 } list[$1] = list[$1] " " $2 }
+		END { for (i = 1; i <= n; i++) print first[order[i]] "\t" list[order[i]] }' "$BUILD/badgroups.txt" >"$BUILD/badgroups2.txt"
+	while IFS="$(printf '\t')" read -r first list; do
+		pre_ko "ne compile pas avec -D BUFFER_SIZE =$list (-Wall -Wextra -Werror)"
+		show_errors "$BUILD/bs_$first/err.txt" 3
+	done <"$BUILD/badgroups2.txt"
+fi
+if [ "$(echo $badbs | wc -w | tr -d ' ')" -eq "$(echo $SIZES | wc -w | tr -d ' ')" ]; then
+	echo
+	printf "${RED}Aucun test lance : ton get_next_line ne compile avec aucun BUFFER_SIZE${RESET}\n"
+	exit 1
+fi
+
+# ---- 3. affichage par test -----------------------------------------------------
 passed=0
 failed=0
-for bs in $SIZES; do
-	printf "BUFFER_SIZE=%s\n" "$bs"
-	dir="$BUILD/bs_$bs"
-	mkdir -p "$dir"
-	if ! (cd "$dir" && cc $GNL_FLAGS $SAN -D BUFFER_SIZE="$bs" \
-		-I"$GNL" -c $srcs 2>err.txt); then
-		printf "${RED}[ KO ]${RESET} ne compile pas avec -D BUFFER_SIZE=%s\n" "$bs"
-		sed 's/^/        /' "$dir/err.txt" | head -n 15
-		failed=$((failed + 1))
-		echo
+ko_list=""
+detailed=0
+nsizes=$(echo $SIZES | wc -w | tr -d ' ')
+for name in $wanted; do
+	test_c="$TESTDIR/test_$name.c"
+	if [ ! -f "$test_c" ]; then
+		printf "${RED}[ ?? ]${RESET} %s : test inconnu (pas de %s)\n" "$name" "$test_c"
 		continue
 	fi
-	for name in $TESTS; do
-		test_c="$TESTDIR/test_$name.c"
-		if [ ! -f "$test_c" ]; then
-			printf "${RED}[ ?? ]${RESET} %s : pas de test (%s)\n" "$name" "$test_c"
+	rows="$BUILD/rows_$name.txt"
+	: >"$rows"
+	total=0
+	nok=0
+	for bs in $SIZES; do
+		dir="$BUILD/bs_$bs"
+		if [ ! -f "$dir/ok" ]; then
+			printf '%s\tKO\tne compile pas avec ce BUFFER_SIZE\t\n' "$bs" >>"$rows"
 			continue
 		fi
-		bin="$dir/test_$name"
-		if ! cc -Wall -Wextra -Wno-unused-function -Wno-unused-result $SAN \
-			-D BUFFER_SIZE="$bs" -I"$GNL" -Itests "$test_c" "$dir"/*.o \
-			-Wl,--wrap=malloc -Wl,--wrap=read -o "$bin" 2>"$dir/err.txt"; then
-			printf "${RED}[ KO ]${RESET} %s : le test ne compile pas\n" "$name"
-			head -n 15 "$dir/err.txt" | sed 's/^/        /'
-			failed=$((failed + 1))
+		if [ "$(cat "$dir/cc_$name" 2>/dev/null)" != 0 ]; then
+			undef=$(awk '
+				/undefined reference to/ { s = substr($0, index($0, "undefined reference to") + 22); if (match(s, /[A-Za-z_][A-Za-z0-9_]*/)) print substr(s, RSTART, RLENGTH) }
+				/^ *".*", referenced from/ { s = $0; sub(/^ *"/, "", s); sub(/", referenced from.*$/, "", s); print s }' \
+				"$dir/cc_$name.txt" | sed "s/^$SYM//" | sort -u | tr '\n' ' ')
+			if [ -n "$undef" ]; then
+				printf '%s\tKO\tsymbole(s) non defini(s) : %s(un .c n est pas compile : nom de fichier ?)\t\n' "$bs" "$undef" >>"$rows"
+			elif grep -q 'duplicate symbol\|multiple definition' "$dir/cc_$name.txt"; then
+				printf '%s\tKO\tsymbole defini 2 fois (un main() dans ton gnl ?)\t\n' "$bs" >>"$rows"
+			else
+				printf '%s\tKO\tle test ne compile pas (get_next_line.h ?)\t\n' "$bs" >>"$rows"
+			fi
 			continue
 		fi
-		# pile limitee a 8 Mo comme sur les postes de 42 : un buffer de
-		# BUFFER_SIZE octets sur la pile plante avec 10000000
-		output=$(ulimit -s 8192 2>/dev/null; timeout "$TIMEOUT" "$bin" 2>&1 </dev/null)
-		code=$?
+		code="$(cat "$dir/code_$name")"
+		if [ "$code" = 124 ]; then
+			# timeout : la machine etait peut-etre chargee par les autres tests, on relance celui-la seul
+			(ulimit -s 8192 2>/dev/null; run_timeout "$TIMEOUT" "$dir/test_$name" >"$dir/out_$name.txt" 2>"$dir/err_$name.txt" </dev/null)
+			code=$?
+		fi
+		counts="$(tail -n 1 "$dir/out_$name.txt" 2>/dev/null)"
 		case "$code" in
 		0)
-			printf "${GREEN}[ OK ]${RESET} %-12s %s\n" "$name" "$(printf "%s" "$output" | tail -n 1)"
-			passed=$((passed + 1))
+			printf '%s\tOK\t\t%s\n' "$bs" "$counts" >>"$rows"
+			nok=$((nok + 1))
+			total=$((total + ${counts#*/}))
 			continue
 			;;
-		1) reason="des verifications echouent" ;;
-		42) reason="erreur memoire / fuite (sanitizer)" ;;
-		124) reason="timeout (boucle infinie, ou trop lent ?)" ;;
-		139) reason="segfault (buffer de BUFFER_SIZE sur la pile ?)" ;;
-		*) reason="plantage (code $code)" ;;
+		1) head="des verifications echouent" ;;
+		42) head="erreur memoire / fuite (sanitizer)" ;;
+		124) head="timeout (boucle infinie, ou trop lent ?)" ;;
+		134 | 6) head="abort (free invalide ?)" ;;
+		138 | 139 | 10 | 11) head="segfault (buffer de BUFFER_SIZE sur la pile ?)" ;;
+		*) head="plantage (code $code)" ;;
 		esac
-		case "$output" in *stack-overflow*)
-			reason="debordement de pile (un buffer de BUFFER_SIZE octets sur la pile ? utilise malloc)" ;;
-		esac
-		printf "${RED}[ KO ]${RESET} %s : %s\n" "$name" "$reason"
-		printf "%s\n" "$output" | head -n 30 | sed 's/^/        /'
-		failed=$((failed + 1))
+		if grep -q 'stack-overflow' "$dir/err_$name.txt" 2>/dev/null; then
+			head="debordement de pile (un buffer de BUFFER_SIZE octets sur la pile ? utilise malloc)"
+		fi
+		printf '%s\tKO\t%s\t%s\n' "$bs" "$head" "$counts" >>"$rows"
 	done
-	echo
+	if [ "$nok" -eq "$nsizes" ]; then
+		printf "${GREEN}[ OK ]${RESET} %-12s %d BUFFER_SIZE, %d verifications\n" "$name" "$nsizes" "$total"
+		passed=$((passed + 1))
+		if [ "$VERBOSE" = 1 ]; then
+			describe "$test_c" | while IFS= read -r l; do printf "        ${DIM}%s${RESET}\n" "$l"; done
+		fi
+		continue
+	fi
+	failed=$((failed + 1))
+	ko_list="$ko_list $name"
+	oksizes=$(awk -F'\t' '$2 == "OK" { printf " %s", $1 }' "$rows")
+	awk -F'\t' '$2 == "KO" { if (!($3 in seen)) { seen[$3] = 1; order[++n] = $3; first[$3] = $1 } list[$3] = list[$3] " " $1 }
+		END { for (i = 1; i <= n; i++) print order[i] "\t" first[order[i]] "\t" list[order[i]] }' "$rows" >"$BUILD/groups_$name.txt"
+	while IFS="$(printf '\t')" read -r head first list; do
+		printf "${RED}[ KO ]${RESET} %-12s %s  ${DIM}BUFFER_SIZE =%s${RESET}\n" "$name" "$head" "$list"
+		detailed=$((detailed + 1))
+		[ "$detailed" -le "$MAX_DETAIL" ] || continue
+		dir="$BUILD/bs_$first"
+		if [ "$(cat "$dir/cc_$name" 2>/dev/null)" != 0 ] && [ -f "$dir/ok" ]; then
+			show_errors "$dir/cc_$name.txt" 3
+			continue
+		fi
+		[ -f "$dir/ok" ] || continue
+		printf "        ${DIM}%s${RESET}\n" "$(describe "$test_c" | head -n 1)"
+		body="$(decorate "$dir/err_$name.txt" "$test_c")"
+		if [ -z "$body" ]; then
+			body="$(head -n 8 "$dir/err_$name.txt" | cut -c 1-160)"
+		fi
+		printf '        avec BUFFER_SIZE=%s :\n' "$first"
+		printf '%s\n' "$body" | sed '/^[[:space:]]*$/d; s/^/        /'
+	done <"$BUILD/groups_$name.txt"
+	[ -n "$oksizes" ] && printf "        ${DIM}OK pour BUFFER_SIZE =%s${RESET}\n" "$oksizes"
 done
 
-# ---- 3. bilan ------------------------------------------------------------------
-printf "${GREEN}%d OK${RESET}, ${RED}%d KO${RESET}" "$passed" "$failed"
-[ "$rules" -gt 0 ] && printf ", ${YELLOW}%d regle(s) du sujet non respectee(s)${RESET}" "$rules"
+# ---- 4. bilan ------------------------------------------------------------------
 echo
-[ "$failed" -eq 0 ] && [ "$rules" -eq 0 ]
+printf "${GREEN}%d test(s) OK${RESET}, ${RED}%d KO${RESET}  ${DIM}(%d BUFFER_SIZE)${RESET}\n" "$passed" "$failed" "$nsizes"
+if [ "$pre" -gt 0 ]; then
+	printf "${RED}%d probleme(s) du sujet / de fichiers${RESET} (voir en haut)\n" "$pre"
+fi
+if [ -n "$ko_list" ]; then
+	printf "A revoir :%s\n" "$ko_list"
+	printf "${DIM}relancer avec le detail : ./run_tests.sh -v%s${RESET}\n" "$(echo $ko_list | cut -d' ' -f1-3 | sed 's/^/ /')"
+fi
+[ "$failed" -eq 0 ] && [ "$pre" -eq 0 ]

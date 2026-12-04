@@ -57,11 +57,22 @@
 /*  Etat global : compteurs et contexte                                      */
 /* ------------------------------------------------------------------------- */
 
-# define MAX_SHOWN 10
-
 static int	g_checks;
 static int	g_fails;
+static int	g_max_shown = 3;
 static char	g_info[256];
+
+/* nombre d'erreurs detaillees par test : 3 par defaut, B42_MAX_SHOWN=n pour changer (run_tests.sh -v : 8) */
+__attribute__((constructor))
+static void	tester_init(void)
+{
+	const char	*v = getenv("B42_MAX_SHOWN");
+
+	if (v != NULL && atoi(v) > 0)
+		g_max_shown = atoi(v);
+}
+
+static int	leak_check(void); /* definie plus bas : seulement utile sur macOS */
 
 __attribute__((format(printf, 1, 2)))
 static void	info(const char *fmt, ...)
@@ -75,11 +86,16 @@ static void	info(const char *fmt, ...)
 
 static int	test_end(void)
 {
-	if (g_fails > MAX_SHOWN)
-		fprintf(stderr, "  ... et %d autres erreurs non affichees\n",
-			g_fails - MAX_SHOWN);
+	int	leak;
+
+	if (g_fails > g_max_shown)
+		fprintf(stderr, "  ... et %d autres verifications KO (non detaillees)\n",
+			g_fails - g_max_shown);
+	leak = (g_fails == 0 && leak_check());
 	printf("%d/%d\n", g_checks - g_fails, g_checks);
 	fflush(stdout);
+	if (leak)
+		return (42);
 	return (g_fails != 0);
 }
 
@@ -136,7 +152,7 @@ static void	print_escaped(const char *s)
 static int	start_ko(const char *file, int line, const char *expr)
 {
 	g_fails++;
-	if (g_fails > MAX_SHOWN)
+	if (g_fails > g_max_shown)
 		return (0);
 	fprintf(stderr, "  \033[31mKO\033[0m %s:%d  %s\n", file, line, expr);
 	if (g_info[0])
@@ -314,6 +330,14 @@ static void	drain(int fd)
 void		*__real_malloc(size_t size);
 ssize_t		__real_read(int fd, void *buf, size_t n);
 
+/* macOS : pas de --wrap ni de LeakSanitizer ; on compte nous-memes les fuites (voir leakcount.h) */
+# ifdef __APPLE__
+#  include "leakcount.h"
+#  define TRACK(p, size) leak_track((p), (size), __builtin_return_address(0))
+# else
+#  define TRACK(p, size) (void)0
+# endif
+
 static int	g_malloc_fail_at;
 static int	g_malloc_calls;
 static int	g_malloc_failed;
@@ -332,7 +356,13 @@ void	*__wrap_malloc(size_t size)
 			return (NULL);
 		}
 	}
-	return (__real_malloc(size));
+	{
+		void	*p;
+
+		p = __real_malloc(size);
+		TRACK(p, size);
+		return (p);
+	}
 }
 
 ssize_t	__wrap_read(int fd, void *buf, size_t n)
@@ -394,6 +424,16 @@ static char	*make_text(size_t n)
 	}
 	s[n] = '\0';
 	return (s);
+}
+
+/* 1 si des blocs de malloc sont perdus (macOS) ; sur Linux c'est LeakSanitizer qui s'en charge */
+static int	leak_check(void)
+{
+# ifdef __APPLE__
+	return (leak_report());
+# else
+	return (0);
+# endif
 }
 
 #endif

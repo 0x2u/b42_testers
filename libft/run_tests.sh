@@ -49,6 +49,30 @@ else
 fi
 SAN="-g"
 [ -n "$KINDS" ] && SAN="$SAN -fsanitize=$KINDS -fno-sanitize=signed-integer-overflow -fno-sanitize-recover=all"
+# Portabilite : Linux (GNU ld) et macOS (ld64 : pas de --wrap, pas de libbsd, symboles prefixes par _, parfois pas de timeout)
+OS="$(uname -s)"
+if [ "$OS" = "Darwin" ]; then
+	SYM="_"
+	# pas de --wrap : on renomme malloc en __wrap_malloc dans les .c compiles ici (libft et tests) ; __real_malloc vient de tests/real_malloc.c
+	WRAP="-Dmalloc=__wrap_malloc"
+	WRAPLD="$BUILD/real_malloc.o"
+	LIBBSD=""
+else
+	SYM=""
+	WRAP=""
+	WRAPLD="-Wl,--wrap=malloc"
+	LIBBSD="-lbsd"
+fi
+if command -v timeout >/dev/null 2>&1; then
+	run_timeout() { timeout "$@"; }
+elif command -v gtimeout >/dev/null 2>&1; then
+	run_timeout() { gtimeout "$@"; }
+else
+	# macOS ancien sans timeout : perl est toujours la ; SIGALRM -> code 124 comme timeout
+	run_timeout() {
+		perl -e '$s = shift; $p = fork(); if (!$p) { exec @ARGV or exit 127 } $SIG{ALRM} = sub { kill 9, $p; waitpid $p, 0; exit 124 }; alarm $s; waitpid $p, 0; exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "$@"
+	}
+fi
 export ASAN_OPTIONS="allocator_may_return_null=1:max_malloc_fill_size=1048576:exitcode=42"
 export LSAN_OPTIONS="exitcode=42"
 export UBSAN_OPTIONS="print_stacktrace=1:exitcode=42"
@@ -62,11 +86,12 @@ fi
 # ---- 1. compilation de la libft (flags du sujet + sanitizers) ----------------
 rm -rf "$BUILD"
 mkdir -p "$BUILD/obj"
+[ "$OS" = "Darwin" ] && cc -c tests/real_malloc.c -o "$BUILD/real_malloc.o"
 broken=0
 for src in "$LIBFT"/ft_*.c; do
 	[ -f "$src" ] || continue
 	obj="$BUILD/obj/$(basename "${src%.c}").o"
-	if ! cc -Wall -Wextra -Werror $SAN -I"$LIBFT" -c "$src" -o "$obj" 2>"$BUILD/err.txt"; then
+	if ! cc -Wall -Wextra -Werror $SAN $WRAP -I"$LIBFT" -c "$src" -o "$obj" 2>"$BUILD/err.txt"; then
 		printf "${RED}[ERREUR]${RESET} compilation de %s\n" "$src"
 		sed 's/^/        /' "$BUILD/err.txt"
 		broken=$((broken + 1))
@@ -103,20 +128,20 @@ for name in $wanted; do
 		printf "${RED}[ ?? ]${RESET} ft_%s : pas de test (%s)\n" "$name" "$test_c"
 		continue
 	fi
-	if ! nm "$BUILD/libft.a" 2>/dev/null | grep -q " T ft_$name\$"; then
+	if ! nm "$BUILD/libft.a" 2>/dev/null | grep -q " T ${SYM}ft_$name\$"; then
 		printf "${YELLOW}[ -- ]${RESET} ft_%s : pas encore codee\n" "$name"
 		skipped=$((skipped + 1))
 		continue
 	fi
 	bin="$BUILD/test_ft_$name"
-	if ! cc -Wall -Wextra -Wno-unused-function $SAN -I"$LIBFT" -Itests "$test_c" \
-		"$BUILD/libft.a" -Wl,--wrap=malloc -lbsd -o "$bin" 2>"$BUILD/err.txt"; then
+	if ! cc -Wall -Wextra -Wno-unused-function $SAN $WRAP -I"$LIBFT" -Itests "$test_c" \
+		"$BUILD/libft.a" $WRAPLD $LIBBSD -o "$bin" 2>"$BUILD/err.txt"; then
 		printf "${RED}[ KO ]${RESET} ft_%s : le test ne compile pas (libft.h ?)\n" "$name"
 		head -n 15 "$BUILD/err.txt" | sed 's/^/        /'
 		failed=$((failed + 1))
 		continue
 	fi
-	output=$(timeout "$TIMEOUT" "$bin" 2>&1)
+	output=$(run_timeout "$TIMEOUT" "$bin" 2>&1)
 	code=$?
 	case "$code" in
 	0)

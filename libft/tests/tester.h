@@ -9,7 +9,11 @@
 # define TESTER_H
 
 # include <ctype.h>
-# include <bsd/string.h>
+# ifdef __APPLE__
+#  include <string.h>
+# else
+#  include <bsd/string.h>
+# endif
 # include <fcntl.h>
 # include <limits.h>
 # include <stdarg.h>

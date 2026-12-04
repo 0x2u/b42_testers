@@ -166,6 +166,10 @@ else
 	}
 fi
 
+# nombre de compilations / tests lances en meme temps
+JOBS="$( (nproc || sysctl -n hw.ncpu || echo 4) 2>/dev/null | head -n 1)"
+case "$JOBS" in '' | *[!0-9]* | 0) JOBS=4 ;; esac
+
 cd "$(dirname "$0")" || exit 1
 if [ -z "$LIBFT" ] || [ ! -f "$LIBFT/libft.h" ]; then
 	printf "${RED}libft.h introuvable dans %s${RESET} (LIBFT=chemin)\n" "$LIBFT_IN"
@@ -209,10 +213,17 @@ EOF
 }
 
 # found_proto <nom> : le prototype ecrit dans libft.h (vide si la fonction n'y est pas declaree)
+# build/found.txt (nom<TAB>prototype) est fait une fois par index_header
+index_header() {
+	grep -v '^[[:space:]]*\(/\*\|\*\|#\)' "$LIBFT/libft.h" | awk 'BEGIN { RS = ";" }
+		!/{/ && match($0, /ft_[a-z_0-9]+[ \t]*\(/) {
+			n = substr($0, RSTART, RLENGTH); sub(/[ \t]*\($/, "", n); sub(/^ft_/, "", n)
+			d = $0; gsub(/[ \t\n]+/, " ", d); sub(/^ /, "", d); sub(/ \(/, "(", d); gsub(/\( /, "(", d)
+			if (!(n in seen)) { seen[n] = 1; print n "\t" d ";" }
+		}' >"$BUILD/found.txt"
+}
 found_proto() {
-	grep -v '^[[:space:]]*\(/\*\|\*\)' "$LIBFT/libft.h" | awk -v n="ft_$1" '
-		!on && $0 ~ "(^|[^A-Za-z0-9_])" n "[ \t]*\\(" { on = 1 }
-		on { s = s " " $0; if ($0 ~ /;/) { print s; exit } }' | tr -s ' \t' '  ' | sed 's/^ //; s/ ;/;/; s/( /(/'
+	awk -F'\t' -v n="$1" '$1 == n { print $2; exit }' "$BUILD/found.txt"
 }
 
 # describe <test.c> : la 1re ligne (ce que fait le test) ; avec -v aussi un point par groupe de verifications
@@ -293,76 +304,94 @@ decorate() {
 # Tout se passe dans une copie (build/proj) : ton dossier n'est pas touche.
 project_check() {
 	P="$BUILD/proj"
-	before=$pre
+	: >"$BUILD/proj.txt"
 	rm -rf "$P"
 	mkdir -p "$P"
 	(cd "$LIBFT" && tar cf - --exclude=.git --exclude='*.o' --exclude='*.a' --exclude=a.out .) | (cd "$P" && tar xf -)
+	pk() { printf '%s\n' "$1" >>"$BUILD/proj.txt"; }
 	mk() { make -C "$P" "$@" >"$BUILD/mk.txt" 2>&1; }
 	if [ ! -f "$P/Makefile" ]; then
 		return
 	fi
-	grep -Eq '^NAME[[:space:]]*[:?+]?=' "$P/Makefile" || pre_ko "Makefile : variable NAME absente"
-	grep -Eq '^\$\((NAME)\)[[:space:]]*:' "$P/Makefile" || pre_ko "Makefile : regle \$(NAME) absente"
+	grep -Eq '^NAME[[:space:]]*[:?+]?=' "$P/Makefile" || pk "Makefile : variable NAME absente"
+	grep -Eq '^\$\((NAME)\)[[:space:]]*:' "$P/Makefile" || pk "Makefile : regle \$(NAME) absente"
 	for r in all clean fclean re; do
-		grep -Eq "^$r[[:space:]]*:" "$P/Makefile" || pre_ko "Makefile : regle $r absente (obligatoire : \$(NAME), all, clean, fclean, re)"
+		grep -Eq "^$r[[:space:]]*:" "$P/Makefile" || pk "Makefile : regle $r absente (obligatoire : \$(NAME), all, clean, fclean, re)"
 	done
-	grep -q 'libtool' "$P/Makefile" && pre_ko "Makefile : libtool est interdit, utilise ar"
-	grep -q 'std=c99' "$P/Makefile" && pre_ko "Makefile : -std=c99 est interdit (restrict ne doit pas etre utilise)"
-	grep -v '^[[:space:]]*\(/\*\|\*\)' "$LIBFT/libft.h" | grep -qw restrict && pre_ko "libft.h : le mot-cle restrict est interdit dans tes prototypes"
-	if ! mk; then
-		pre_ko "make : echec de la compilation"
-		show_errors "$BUILD/mk.txt" 3
-		return
-	fi
-	[ -f "$P/libft.a" ] || pre_ko "make ne cree pas libft.a a la racine du depot"
-	grep -Eq '(^|[[:space:]@])ar[[:space:]]' "$P/Makefile" || pre_ko "Makefile : la bibliotheque doit etre creee avec la commande ar"
-	# pas de relink : 2e make sans rien changer = rien a faire
-	touch "$BUILD/stamp"
-	sleep 1
-	mk
-	if grep -Eq '(^|[[:space:]/])(cc|gcc|clang|ar)[[:space:]]' "$BUILD/mk.txt" || [ "$P/libft.a" -nt "$BUILD/stamp" ]; then
-		pre_ko "Makefile : relink ! un 2e make sans rien changer recompile ou refait libft.a"
-	fi
-	# flags et compilateur : ce que make lancerait depuis zero
-	mk fclean
-	make -C "$P" -n >"$BUILD/mkn.txt" 2>&1
-	if ! grep -Eq '(^|[[:space:]/])cc[[:space:]]' "$BUILD/mkn.txt"; then
-		pre_ko "Makefile : le sujet impose le compilateur cc (gcc / clang ecrits en dur ?)"
-	fi
-	for f in -Wall -Wextra -Werror; do
-		grep -q -- "$f" "$BUILD/mkn.txt" || pre_ko "Makefile : le flag $f n'est pas passe a la compilation"
-	done
-	# clean / fclean / re
-	mk
-	mk clean
-	if [ -n "$(find "$P" -name '*.o' 2>/dev/null | head -n 1)" ]; then pre_ko "make clean : des .o restent"; fi
-	[ -f "$P/libft.a" ] || pre_ko "make clean : ne doit pas supprimer libft.a (c'est le role de fclean)"
-	mk fclean
-	[ -f "$P/libft.a" ] && pre_ko "make fclean : libft.a n'est pas supprimee"
-	if ! mk re || [ ! -f "$P/libft.a" ]; then pre_ko "make re : echec"; fi
-	# variables globales (symboles de donnees exportes) : interdit
-	globals=$(nm "$P/libft.a" 2>/dev/null | awk '$2 ~ /^[BDCS]$/ { sub(/^_/, "", $3); printf "%s ", $3 }')
-	[ -z "$globals" ] || pre_ko "variable globale interdite : $globals(static dans la fonction si besoin)"
+	grep -q 'libtool' "$P/Makefile" && pk "Makefile : libtool est interdit, utilise ar"
+	grep -q 'std=c99' "$P/Makefile" && pk "Makefile : -std=c99 est interdit (restrict ne doit pas etre utilise)"
+	grep -v '^[[:space:]]*\(/\*\|\*\)' "$LIBFT/libft.h" | grep -qw restrict && pk "libft.h : le mot-cle restrict est interdit dans tes prototypes"
 	# depot : fichiers inutiles (interdits) et tout a la racine
 	if git -C "$LIBFT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
 		extra=$(git -C "$LIBFT" ls-files . | grep -v -E '^(Makefile|libft\.h|ft_[a-z_0-9]+\.c|README\.md|\.gitignore)$' | tr '\n' ' ')
-		[ -z "$extra" ] || pre_ko "fichiers versionnes qui ne devraient pas l'etre (fichier inutile = interdit) : $extra"
+		[ -z "$extra" ] || pk "fichiers versionnes qui ne devraient pas l'etre (fichier inutile = interdit) : $extra"
 	fi
 	# README : 1re ligne en italique + sections
 	if [ ! -f "$LIBFT/README.md" ]; then
-		pre_ko "README.md absent (obligatoire a la racine)"
+		pk "README.md absent (obligatoire a la racine)"
 	else
 		first=$(head -n 1 "$LIBFT/README.md")
 		case "$first" in
 		'*This activity has been created as part of the 42 curriculum by '*'*' | '_This activity has been created as part of the 42 curriculum by '*'_') ;;
-		*) pre_ko "README.md : la 1re ligne doit etre en italique : *This activity has been created as part of the 42 curriculum by <login>.*" ;;
+		*) pk "README.md : la 1re ligne doit etre en italique : *This activity has been created as part of the 42 curriculum by <login>.*" ;;
 		esac
 		for sec in Description Instructions Resources; do
-			grep -Eqi "^#+[[:space:]]*$sec" "$LIBFT/README.md" || pre_ko "README.md : section \"$sec\" absente"
+			grep -Eqi "^#+[[:space:]]*$sec" "$LIBFT/README.md" || pk "README.md : section \"$sec\" absente"
 		done
 	fi
-	[ "$pre" -eq "$before" ] && printf "${GREEN}[ OK ]${RESET} Makefile et depot : regles, pas de relink, cc -Wall -Wextra -Werror, ar, pas de globale, README\n"
+	# variables globales (symboles de donnees exportes) : interdit. Compilation a part, sans sanitizer (ASan ajoute ses propres symboles)
+	mkdir -p "$BUILD/g"
+	(cd "$BUILD/g" && cc -c "$LIBFT"/ft_*.c >/dev/null 2>&1)
+	globals=$(nm "$BUILD"/g/*.o 2>/dev/null | awk '$2 ~ /^[BDCS]$/ { sub(/^_/, "", $3); printf "%s ", $3 }')
+	[ -z "$globals" ] || pk "variable globale interdite : $globals(static dans la fonction si besoin)"
+	if ! mk; then
+		pk "make : echec de la compilation"
+		show_errors "$BUILD/mk.txt" 3 >>"$BUILD/proj.txt"
+		return
+	fi
+	[ -f "$P/libft.a" ] || pk "make ne cree pas libft.a a la racine du depot"
+	grep -Eq '(^|[[:space:]@])ar[[:space:]]' "$P/Makefile" || pk "Makefile : la bibliotheque doit etre creee avec la commande ar"
+	# pas de relink : un 2e make sans rien changer ne doit rien lancer (make -n : affiche sans executer)
+	make -C "$P" -n >"$BUILD/mkr.txt" 2>&1
+	if grep -Eq '(^|[[:space:]/])(cc|gcc|clang|ar)[[:space:]]' "$BUILD/mkr.txt"; then
+		pk "Makefile : relink ! un 2e make sans rien changer recompile ou refait libft.a"
+	fi
+	# flags et compilateur : ce que make lancerait depuis zero (-B : tout reconstruire)
+	make -C "$P" -n -B >"$BUILD/mkn.txt" 2>&1
+	if ! grep -Eq '(^|[[:space:]/])cc[[:space:]]' "$BUILD/mkn.txt"; then
+		pk "Makefile : le sujet impose le compilateur cc (gcc / clang ecrits en dur ?)"
+	fi
+	for f in -Wall -Wextra -Werror; do
+		grep -q -- "$f" "$BUILD/mkn.txt" || pk "Makefile : le flag $f n'est pas passe a la compilation"
+	done
+	# clean / fclean / re
+	mk clean
+	if [ -n "$(find "$P" -name '*.o' 2>/dev/null | head -n 1)" ]; then pk "make clean : des .o restent"; fi
+	[ -f "$P/libft.a" ] || pk "make clean : ne doit pas supprimer libft.a (c'est le role de fclean)"
+	mk fclean
+	[ -f "$P/libft.a" ] && pk "make fclean : libft.a n'est pas supprimee"
+	# re : le build complet vient d'etre fait ; on verifie que re supprime puis reconstruit, sans recompiler une 2e fois
+	make -C "$P" -n re >"$BUILD/mkre.txt" 2>&1
+	if ! grep -Eq '(^|[[:space:]/])ar[[:space:]]' "$BUILD/mkre.txt" || ! grep -Eq '(^|[[:space:]/])(cc|gcc|clang)[[:space:]]' "$BUILD/mkre.txt"; then
+		pk "make re : ne reconstruit pas la bibliotheque (fclean puis all ?)"
+	fi
 }
+
+# project_report : attend project_check (lance en parallele) et affiche son resultat
+project_report() {
+	wait "$PROJ_PID"
+	if [ -s "$BUILD/proj.txt" ]; then
+		while IFS= read -r l; do
+			case "$l" in
+			"        "*) printf '%s\n' "$l" ;;
+			*) pre_ko "$l" ;;
+			esac
+		done <"$BUILD/proj.txt"
+	else
+		printf "${GREEN}[ OK ]${RESET} Makefile et depot : regles, pas de relink, cc -Wall -Wextra -Werror, ar, pas de globale, README\n"
+	fi
+}
+
 
 # ---- 1. fichiers : noms exacts (casse comprise), libft.h, Makefile --------------------
 pre=0
@@ -373,6 +402,7 @@ pre_ko() {
 rm -rf "$BUILD"
 mkdir -p "$BUILD/obj" "$BUILD/err" "$BUILD/sym"
 ls -1A "$LIBFT" >"$BUILD/dir.txt"
+index_header
 TESTDIR="tests"
 [ "$NULLMODE" = 1 ] && TESTDIR="tests/null"
 
@@ -465,24 +495,33 @@ if [ "$NULLMODE" = 0 ]; then
 		fi
 	fi
 	[ "$pre" -eq 0 ] && printf "${GREEN}[ OK ]${RESET} fichiers et libft.h : noms, casse, compilation, garde d'inclusion\n"
-	# Makefile / depot : seulement pour une verification complete (pas quand on cible une fonction)
-	[ -z "$wanted" ] && project_check
+	# Makefile / depot : seulement pour une verification complete (pas quand on cible une fonction) ; en parallele du reste
+	PROJ_PID=""
+	if [ -z "$wanted" ]; then
+		project_check &
+		PROJ_PID=$!
+	fi
 fi
 
-# ---- 3. compilation de la libft (flags du sujet + sanitizers) --------------------
+# ---- 3. compilation de la libft (flags du sujet + sanitizers), un fichier par processus -------
 [ "$OS" = "Darwin" ] && cc -c tests/real_malloc.c -o "$BUILD/real_malloc.o"
-nfiles=0
-for src in "$LIBFT"/ft_*.c; do
-	[ -f "$src" ] || continue
-	b="$(basename "${src%.c}")"
-	nfiles=$((nfiles + 1))
-	if cc -Wall -Wextra -Werror $SAN $WRAP -I"$LIBFT" -c "$src" -o "$BUILD/obj/$b.o" 2>"$BUILD/err/$b.txt"; then
-		nm "$BUILD/obj/$b.o" 2>/dev/null | awk '$2 == "T" { print $3 }' | sed "s/^$SYM//" >"$BUILD/sym/$b.txt"
-		if grep -qx main "$BUILD/sym/$b.txt"; then
-			pre_ko "$b.c : contient un main() (interdit dans la libft, il entre en conflit avec le programme de test)"
-		fi
-	else
-		: >"$BUILD/err/$b.failed"
+export SAN WRAP WRAPLD LIBBSD LIBFT BUILD TESTDIR TIMEOUT SYM
+cat >"$BUILD/cc_one.sh" <<'EOF'
+#!/bin/sh
+src="$1"
+b="$(basename "${src%.c}")"
+if cc -Wall -Wextra -Werror $SAN $WRAP -I"$LIBFT" -c "$src" -o "$BUILD/obj/$b.o" 2>"$BUILD/err/$b.txt"; then
+	nm "$BUILD/obj/$b.o" 2>/dev/null | awk '$2 == "T" { print $3 }' | sed "s/^$SYM//" >"$BUILD/sym/$b.txt"
+else
+	: >"$BUILD/err/$b.failed"
+fi
+EOF
+find "$LIBFT" -maxdepth 1 -name 'ft_*.c' -print0 | xargs -0 -n 1 -P "$JOBS" sh "$BUILD/cc_one.sh"
+nfiles=$(find "$LIBFT" -maxdepth 1 -name 'ft_*.c' | wc -l)
+for symf in "$BUILD"/sym/*.txt; do
+	[ -f "$symf" ] || continue
+	if grep -qx main "$symf"; then
+		pre_ko "$(basename "$symf" .txt).c : contient un main() (interdit dans la libft, il entre en conflit avec le programme de test)"
 	fi
 done
 if [ "$nfiles" -eq 0 ] || ! ls "$BUILD"/obj/*.o >/dev/null 2>&1; then
@@ -491,13 +530,39 @@ if [ "$nfiles" -eq 0 ] || ! ls "$BUILD"/obj/*.o >/dev/null 2>&1; then
 fi
 ar rcs "$BUILD/libft.a" "$BUILD"/obj/*.o 2>/dev/null
 cat "$BUILD"/sym/*.txt 2>/dev/null | sort -u >"$BUILD/defined.txt"
-echo
 
 # ---- 4. choix des tests ------------------------------------------------------
 if [ "$NULLMODE" = 1 ]; then
 	echo "Mode --null : NULL en parametre (hors sujet, evite les mauvaises surprises)"
 fi
 [ -n "$wanted" ] || wanted="$ALL"
+
+# compile et lance tous les tests en parallele (resultats dans build/) ; l'affichage ci-dessous se fait ensuite, dans l'ordre
+cat >"$BUILD/test_one.sh" <<'EOF'
+#!/bin/sh
+name="$1"
+test_c="$TESTDIR/test_ft_$name.c"
+[ -f "$test_c" ] || exit 0
+[ -f "$BUILD/err/ft_$name.failed" ] && exit 0
+grep -qx "ft_$name" "$BUILD/defined.txt" || exit 0
+bin="$BUILD/test_ft_$name"
+if cc -Wall -Wextra -Wno-unused-function $SAN $WRAP -I"$LIBFT" -Itests "$test_c" \
+	"$BUILD/libft.a" $WRAPLD $LIBBSD -o "$bin" 2>"$BUILD/err/test_$name.txt"; then
+	echo 0 >"$BUILD/cc_$name"
+	if command -v timeout >/dev/null 2>&1; then T=timeout; elif command -v gtimeout >/dev/null 2>&1; then T=gtimeout; else T=""; fi
+	if [ -n "$T" ]; then
+		"$T" "$TIMEOUT" "$bin" >"$BUILD/out_$name.txt" 2>"$BUILD/err_$name.txt"
+	else
+		perl -e '$s = shift; $p = fork(); if (!$p) { exec @ARGV or exit 127 } $SIG{ALRM} = sub { kill 9, $p; waitpid $p, 0; exit 124 }; alarm $s; waitpid $p, 0; exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "$TIMEOUT" "$bin" >"$BUILD/out_$name.txt" 2>"$BUILD/err_$name.txt"
+	fi
+	echo $? >"$BUILD/code_$name"
+else
+	echo 1 >"$BUILD/cc_$name"
+fi
+EOF
+printf '%s\n' $wanted | xargs -n 1 -P "$JOBS" sh "$BUILD/test_one.sh"
+[ -n "${PROJ_PID:-}" ] && project_report
+echo
 
 # ---- 5. un test = un programme, compile puis lance ---------------------------
 passed=0
@@ -573,8 +638,7 @@ $(show_errors "$BUILD/err/ft_$name.txt" "$MAX_SHOWN")"
 	# -- c. compiler et lancer le test
 	if [ -z "$status" ]; then
 		bin="$BUILD/test_ft_$name"
-		if ! cc -Wall -Wextra -Wno-unused-function $SAN $WRAP -I"$LIBFT" -Itests "$test_c" \
-			"$BUILD/libft.a" $WRAPLD $LIBBSD -o "$bin" 2>"$BUILD/err/test_$name.txt"; then
+		if [ "$(cat "$BUILD/cc_$name" 2>/dev/null)" != 0 ]; then
 			# non defini = ta fonction appelle une autre fonction de la libft pas encore codee ?
 			awk '
 				/undefined reference to/ { s = substr($0, index($0, "undefined reference to") + 22); if (match(s, /[A-Za-z_][A-Za-z0-9_]*/)) print substr(s, RSTART, RLENGTH) }
@@ -607,8 +671,12 @@ $(grep 'duplicate symbol\|multiple definition' "$BUILD/err/test_$name.txt" | sho
 $(show_errors "$BUILD/err/test_$name.txt" 3)"
 			fi
 		else
-			run_timeout "$TIMEOUT" "$bin" >"$BUILD/out_$name.txt" 2>"$BUILD/err_$name.txt"
-			code=$?
+			code="$(cat "$BUILD/code_$name")"
+			if [ "$code" = 124 ]; then
+				# timeout : la machine etait peut-etre chargee par les autres tests, on relance celui-la seul
+				run_timeout "$TIMEOUT" "$bin" >"$BUILD/out_$name.txt" 2>"$BUILD/err_$name.txt"
+				code=$?
+			fi
 			counts="$(tail -n 1 "$BUILD/out_$name.txt" 2>/dev/null)"
 			case "$code" in
 			0)

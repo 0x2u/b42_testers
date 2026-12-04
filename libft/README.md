@@ -48,6 +48,8 @@ Une fonction qui n'est pas encore dans ta libft est simplement marquee
 | `[ KO ] erreur memoire...` | debordement, fuite, free invalide, acces NULL, UB : type d'erreur, ligne de TON code et ligne du test qui l'a declenchee |
 | `[ KO ] timeout` | boucle infinie |
 
+Les compilations et les tests tournent en parallele (un processus par coeur) ; l'affichage reste dans l'ordre du sujet. Un test en timeout est relance seul avant d'etre declare KO.
+
 La sortie reste courte : 3 erreurs detaillees par fonction, les 6 premieres fonctions KO en detail, une ligne pour les suivantes (le nom a relancer est
 indique). `-v` montre plus (8 erreurs, 40 lignes de trace, les 6+ fonctions) et, pour chaque test, la liste de ce qu'il verifie.
 

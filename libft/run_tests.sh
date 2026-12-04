@@ -181,9 +181,9 @@ short() {
 
 # show_errors <fichier> <max> : les lignes "error" d'une sortie de compilateur, indentees
 show_errors() {
-	total=$(grep -c 'error' "$1")
+	total=$(grep -c 'error:\|\*\*\*\|Error [0-9]' "$1")
 	if [ "$total" -gt 0 ]; then
-		grep 'error' "$1" | short | head -n "$2" | sed 's/^/        /'
+		grep 'error:\|\*\*\*\|Error [0-9]' "$1" | short | head -n "$2" | sed 's/^/        /'
 		[ "$total" -gt "$2" ] && printf '        ... et %d erreur(s) de plus\n' $((total - $2))
 	else
 		short <"$1" | head -n 5 | sed 's/^/        /'
@@ -255,7 +255,9 @@ decorate() {
 	{ inko = 0 }
 	/ERROR: (Address|Leak)Sanitizer/ {
 		t = $0; sub(/^.*ERROR: /, "", t); sub(/ on (unknown )?address.*$/, "", t); sub(/ \(pc .*$/, "", t)
-		emit("sanitizer : " t); frames = 0; testframe = 0; next
+		emit("sanitizer : " t); frames = 0; testframe = 0
+		if (t ~ /Leak/) emit("            (chaque malloc doit avoir son free, aussi quand un malloc echoue ; bloc cree par le test : ta fonction devait-elle le liberer ?)")
+		next
 	}
 	/runtime error:/ {
 		if (match($0, /[^ \/]+\.c:[0-9]+:[0-9]+: runtime error: .*/)) emit("sanitizer : " substr($0, RSTART, RLENGTH))

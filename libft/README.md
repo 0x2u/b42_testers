@@ -8,29 +8,43 @@ partie 3 listes). 43 fonctions, un fichier de test par fonction.
 ```sh
 ./run_tests.sh                 # toutes les fonctions
 ./run_tests.sh strlen split    # seulement ft_strlen et ft_split
+./run_tests.sh -v strlen       # detaille : ce que chaque test verifie, plus d'erreurs et de trace par fonction
 ./run_tests.sh --null          # parties 2 et 3 avec des NULL en parametre (voir plus bas)
 LIBFT=/chemin/vers/libft ./run_tests.sh   # par defaut : le dossier d'ou tu lances le script
 ```
 
-Prerequis : `cc` avec ASan (et UBSan si libubsan est installee, sinon le testeur s'en passe en le disant), et `libbsd` (`<bsd/string.h>`, `-lbsd`) pour
-comparer `strlcpy`, `strlcat` et `strnstr` a la reference.
+Prerequis : `cc` avec ASan (et UBSan si libubsan est installee, sinon le testeur s'en passe en le disant). Sur Linux, `libbsd` (`<bsd/string.h>`,
+`-lbsd`) pour comparer `strlcpy`, `strlcat` et `strnstr` a la reference ; sur Mac rien a installer (ils sont dans la libc). Sur Mac, ASan ne detecte pas les fuites :
+la partie « ne rien fuiter » des tests de `malloc` echoue ne vaut que sous Linux.
 
 Une fonction qui n'est pas encore dans ta libft est simplement marquee
 `[ -- ] pas encore codee`. Rien a configurer pendant que tu avances.
 
 ## Ce que fait le script
 
-1. Recompile tes `ft_*.c` avec `-Wall -Wextra -Werror` et
+1. **Fichiers** : `libft.h`, `Makefile` et les 43 `ft_xxx.c` doivent s'appeler exactement comme ca, **casse comprise** (`Ft_split.c` marche sur Mac, pas sur
+   Linux ni sur les PC de 42). Un fichier qui ressemble a un nom attendu absent (`ft_lstaddback.c`) est signale, comme une fonction definie dans le
+   mauvais fichier ou un `main()` oublie dans la libft.
+2. **libft.h** : doit compiler seul (inclure `stddef.h`...), avoir une garde d'inclusion, declarer chaque fonction, avec le prototype du sujet
+   (`int ft_lstsize(t_list *)`, `char **ft_split(char const *, char)`...).
+3. Recompile tes `ft_*.c` avec `-Wall -Wextra -Werror` et
    `-fsanitize=address,undefined` (dans `build/`, ton repo n'est pas touche).
-2. Pour chaque fonction codee, compile `tests/test_ft_xxx.c` et le lance
+4. Pour chaque fonction, compile `tests/test_ft_xxx.c` et le lance
    (5 s max). Un test = un programme : un segfault n'arrete pas les autres.
 
 | Resultat | Signification |
 |---|---|
-| `[ OK ]` | toutes les verifications passent, aucune erreur memoire |
-| `[ KO ] des verifications echouent` | valeur obtenue / attendue affichee |
-| `[ KO ] erreur memoire...` | debordement, fuite, free invalide, acces NULL, UB : le rapport ASan est affiche |
+| `[ OK ]` | toutes les verifications passent, aucune erreur memoire, fichier et prototype conformes |
+| `[ -- ] pas encore codee` | pas de `ft_xxx.c`, ou fichier sans fonction (le prototype dans `libft.h` suffit : rien ne casse) |
+| `[ -- ] depend de ft_yyy` | ta fonction appelle une autre fonction de la libft pas encore codee : pas testable pour l'instant |
+| `[ KO ] ft_xxx.c ne compile pas` | les erreurs du compilateur (flags du sujet) |
+| `[ KO ] ... non conforme au sujet` | les tests passent mais le prototype, le nom de fichier ou la declaration dans `libft.h` est faux |
+| `[ KO ] des verifications echouent` | la ligne du test, le groupe de cas, la valeur obtenue / attendue |
+| `[ KO ] erreur memoire...` | debordement, fuite, free invalide, acces NULL, UB : type d'erreur, ligne de TON code et ligne du test qui l'a declenchee |
 | `[ KO ] timeout` | boucle infinie |
+
+La sortie reste courte : 3 erreurs detaillees par fonction, les 6 premieres fonctions KO en detail, une ligne pour les suivantes (le nom a relancer est
+indique). `-v` montre plus (8 erreurs, 40 lignes de trace, les 6+ fonctions) et, pour chaque test, la liste de ce qu'il verifie.
 
 ## Ce qui est verifie
 

@@ -124,11 +124,20 @@
 /*  Etat global : compteurs et contexte                                      */
 /* ------------------------------------------------------------------------- */
 
-# define MAX_SHOWN 10
-
 static int	g_checks;
 static int	g_fails;
+static int	g_max_shown = 3;
 static char	g_info[256];
+
+/* nombre d'erreurs detaillees par test : 3 par defaut, B42_MAX_SHOWN=n pour changer (run_tests.sh -v : 8) */
+__attribute__((constructor))
+static void	tester_init(void)
+{
+	const char	*v = getenv("B42_MAX_SHOWN");
+
+	if (v != NULL && atoi(v) > 0)
+		g_max_shown = atoi(v);
+}
 
 __attribute__((format(printf, 1, 2)))
 static void	info(const char *fmt, ...)
@@ -142,9 +151,9 @@ static void	info(const char *fmt, ...)
 
 static int	test_end(void)
 {
-	if (g_fails > MAX_SHOWN)
-		fprintf(stderr, "  ... et %d autres erreurs non affichees\n",
-			g_fails - MAX_SHOWN);
+	if (g_fails > g_max_shown)
+		fprintf(stderr, "  ... et %d autres verifications KO (non detaillees)\n",
+			g_fails - g_max_shown);
 	printf("%d/%d\n", g_checks - g_fails, g_checks);
 	fflush(stdout);
 	return (g_fails != 0);
@@ -213,7 +222,7 @@ static void	print_escaped(const char *s)
 static int	start_ko(const char *file, int line, const char *expr)
 {
 	g_fails++;
-	if (g_fails > MAX_SHOWN)
+	if (g_fails > g_max_shown)
 		return (0);
 	fprintf(stderr, "  \033[31mKO\033[0m %s:%d  %s\n", file, line, expr);
 	if (g_info[0])
@@ -339,11 +348,31 @@ static void	free_split(void *tab)
 	free(t);
 }
 
+/* affiche une liste de mots (tableau termine par NULL) : "a", "b", NULL */
+static void	print_words(char **t)
+{
+	size_t	i;
+
+	if (t == NULL)
+	{
+		fprintf(stderr, "NULL");
+		return ;
+	}
+	i = 0;
+	while (t[i] != NULL && i < 20)
+	{
+		print_str(t[i++]);
+		fprintf(stderr, ", ");
+	}
+	fprintf(stderr, t[i] == NULL ? "NULL" : "...");
+}
+
 /* ... : les mots attendus, termines par NULL */
 static void	check_split(char **got, const char *expr, const char *file,
 		int line, ...)
 {
 	va_list		ap;
+	va_list		ap2;
 	const char	*want;
 	size_t		i;
 	int			ok;
@@ -352,6 +381,7 @@ static void	check_split(char **got, const char *expr, const char *file,
 	ok = (got != NULL);
 	i = 0;
 	va_start(ap, line);
+	va_copy(ap2, ap);
 	while (ok)
 	{
 		want = va_arg(ap, const char *);
@@ -367,20 +397,16 @@ static void	check_split(char **got, const char *expr, const char *file,
 	if (!ok && start_ko(file, line, expr))
 	{
 		fprintf(stderr, "       obtenu   : ");
-		if (got == NULL)
-			fprintf(stderr, "NULL\n");
-		else
+		print_words(got);
+		fprintf(stderr, "\n       attendu  : ");
+		while ((want = va_arg(ap2, const char *)) != NULL)
 		{
-			i = 0;
-			while (got[i] != NULL && i < 20)
-			{
-				print_str(got[i++]);
-				fprintf(stderr, ", ");
-			}
-			fprintf(stderr, got[i] == NULL ? "NULL\n" : "...\n");
+			print_str(want);
+			fprintf(stderr, ", ");
 		}
-		fprintf(stderr, "       attendu  : voir le test (mots puis NULL)\n");
+		fprintf(stderr, "NULL\n");
 	}
+	va_end(ap2);
 	free_split(got);
 	g_info[0] = '\0';
 }

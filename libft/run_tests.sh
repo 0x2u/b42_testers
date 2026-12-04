@@ -1,19 +1,59 @@
 #!/bin/sh
-# run_tests.sh : compile ta libft avec les sanitizers, puis lance les tests.
+# run_tests.sh : verifie ta libft (fichiers, prototypes), la compile avec les sanitizers, puis lance les tests.
 #
-#   ./run_tests.sh                  tous les tests
+#   ./run_tests.sh                  tout
 #   ./run_tests.sh strlen split     seulement ft_strlen et ft_split
+#   ./run_tests.sh -v [...]         detaille : ce que chaque test verifie, plus d'erreurs et de trace par fonction
 #   ./run_tests.sh --null [...]     idem avec des NULL en parametre (parties 2 et 3)
 #   LIBFT=/chemin/libft ./run_tests.sh   par defaut : le dossier d'ou tu lances le script
 #
-# Les ft_*.c de ta libft sont recompiles ici (build/) avec
-# -fsanitize=address,undefined : debordements, fuites, comportements
-# indefinis et free invalides sont detectes meme si le test "passe".
+# Etapes :
+#   1. fichiers : libft.h, Makefile, ft_*.c bien nommes (casse comprise : un Ft_split.c passe sur Mac et casse sur Linux)
+#   2. libft.h : compile seul, garde d'inclusion, prototypes comparables a ceux du sujet
+#   3. tes ft_*.c sont recompiles ici (build/) avec -Wall -Wextra -Werror et -fsanitize=address,undefined
+#   4. un test par fonction : pas codee, ne compile pas, prototype faux, depend d'une fonction pas codee, OK ou KO
 # (sans libubsan, comme sur les PC de 42 : address seul, avec un avertissement)
 
-LIBFT="${LIBFT:-$PWD}" # par defaut : le dossier d'ou tu lances le script (ta libft)
+usage() {
+	sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+VERBOSE=0
+NULLMODE=0
+wanted=""
+for a in "$@"; do
+	case "$a" in
+	-v | --verbose) VERBOSE=1 ;;
+	--null) NULLMODE=1 ;;
+	-h | --help)
+		usage
+		exit 0
+		;;
+	-*)
+		echo "option inconnue : $a (voir --help)"
+		exit 2
+		;;
+	*)
+		w="${a#ft_}"
+		wanted="$wanted ${w%.c}"
+		;;
+	esac
+done
+
+LIBFT_IN="${LIBFT:-$PWD}" # par defaut : le dossier d'ou tu lances le script (ta libft)
+LIBFT="$(cd "$LIBFT_IN" 2>/dev/null && pwd)"
 BUILD="build"
 TIMEOUT=5
+if [ "$VERBOSE" = 1 ]; then
+	MAX_SHOWN=8 # erreurs detaillees par fonction
+	MAX_FUNCS=999 # fonctions KO detaillees (les suivantes : une ligne)
+	MAX_SAN=40 # lignes de trace sanitizer par fonction
+else
+	MAX_SHOWN=3
+	MAX_FUNCS=6
+	MAX_SAN=14
+fi
+export B42_MAX_SHOWN="$MAX_SHOWN"
 
 # les fonctions, dans l'ordre du sujet
 PART1="isalpha isdigit isalnum isascii isprint strlen memset bzero memcpy
@@ -23,10 +63,57 @@ PART2="substr strjoin strtrim split itoa strmapi striteri putchar_fd
 putstr_fd putendl_fd putnbr_fd"
 PART3="lstnew lstadd_front lstsize lstlast lstadd_back lstdelone lstclear
 lstiter lstmap"
+ALL="$PART1 $PART2 $PART3"
+
+# prototypes du sujet (v1.3) : nom|type de retour|types des parametres
+PROTOS='isalpha|int|int
+isdigit|int|int
+isalnum|int|int
+isascii|int|int
+isprint|int|int
+strlen|size_t|const char *
+memset|void *|void *, int, size_t
+bzero|void|void *, size_t
+memcpy|void *|void *, const void *, size_t
+memmove|void *|void *, const void *, size_t
+strlcpy|size_t|char *, const char *, size_t
+strlcat|size_t|char *, const char *, size_t
+toupper|int|int
+tolower|int|int
+strchr|char *|const char *, int
+strrchr|char *|const char *, int
+strncmp|int|const char *, const char *, size_t
+memchr|void *|const void *, int, size_t
+memcmp|int|const void *, const void *, size_t
+strnstr|char *|const char *, const char *, size_t
+atoi|int|const char *
+calloc|void *|size_t, size_t
+strdup|char *|const char *
+substr|char *|char const *, unsigned int, size_t
+strjoin|char *|char const *, char const *
+strtrim|char *|char const *, char const *
+split|char **|char const *, char
+itoa|char *|int
+strmapi|char *|char const *, char (*)(unsigned int, char)
+striteri|void|char *, void (*)(unsigned int, char *)
+putchar_fd|void|char, int
+putstr_fd|void|char *, int
+putendl_fd|void|char *, int
+putnbr_fd|void|int, int
+lstnew|t_list *|void *
+lstadd_front|void|t_list **, t_list *
+lstsize|int|t_list *
+lstlast|t_list *|t_list *
+lstadd_back|void|t_list **, t_list *
+lstdelone|void|t_list *, void (*)(void *)
+lstclear|void|t_list **, void (*)(void *)
+lstiter|void|t_list *, void (*)(void *)
+lstmap|t_list *|t_list *, void *(*)(void *), void (*)(void *)'
 
 GREEN="\033[32m"
 RED="\033[31m"
 YELLOW="\033[33m"
+DIM="\033[2m"
 RESET="\033[0m"
 
 # Sanitizers : seulement ceux que cette machine sait lier et lancer. Sur les PC de 42 libubsan manque, donc
@@ -49,6 +136,10 @@ else
 fi
 SAN="-g"
 [ -n "$KINDS" ] && SAN="$SAN -fsanitize=$KINDS -fno-sanitize=signed-integer-overflow -fno-sanitize-recover=all"
+export ASAN_OPTIONS="allocator_may_return_null=1:max_malloc_fill_size=1048576:exitcode=42:abort_on_error=0"
+export LSAN_OPTIONS="exitcode=42"
+export UBSAN_OPTIONS="print_stacktrace=1:exitcode=42"
+
 # Portabilite : Linux (GNU ld) et macOS (ld64 : pas de --wrap, pas de libbsd, symboles prefixes par _, parfois pas de timeout)
 OS="$(uname -s)"
 if [ "$OS" = "Darwin" ]; then
@@ -73,94 +164,461 @@ else
 		perl -e '$s = shift; $p = fork(); if (!$p) { exec @ARGV or exit 127 } $SIG{ALRM} = sub { kill 9, $p; waitpid $p, 0; exit 124 }; alarm $s; waitpid $p, 0; exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "$@"
 	}
 fi
-export ASAN_OPTIONS="allocator_may_return_null=1:max_malloc_fill_size=1048576:exitcode=42"
-export LSAN_OPTIONS="exitcode=42"
-export UBSAN_OPTIONS="print_stacktrace=1:exitcode=42"
 
 cd "$(dirname "$0")" || exit 1
-if [ ! -f "$LIBFT/libft.h" ]; then
-	printf "${RED}libft.h introuvable dans %s${RESET} (LIBFT=chemin)\n" "$LIBFT"
+if [ -z "$LIBFT" ] || [ ! -f "$LIBFT/libft.h" ]; then
+	printf "${RED}libft.h introuvable dans %s${RESET} (LIBFT=chemin)\n" "$LIBFT_IN"
 	exit 1
 fi
 
-# ---- 1. compilation de la libft (flags du sujet + sanitizers) ----------------
+# ---- petits outils ---------------------------------------------------------------
+
+# enleve le chemin de la libft des messages
+short() {
+	awk -v p="$LIBFT/" '{ while ((i = index($0, p)) > 0) $0 = substr($0, 1, i - 1) substr($0, i + length(p)); print }'
+}
+
+# show_errors <fichier> <max> : les lignes "error" d'une sortie de compilateur, indentees
+show_errors() {
+	total=$(grep -c 'error' "$1")
+	if [ "$total" -gt 0 ]; then
+		grep 'error' "$1" | short | head -n "$2" | sed 's/^/        /'
+		[ "$total" -gt "$2" ] && printf '        ... et %d erreur(s) de plus\n' $((total - $2))
+	else
+		short <"$1" | head -n 5 | sed 's/^/        /'
+	fi
+}
+
+# is_libft_fn <ft_xxx> : une des 43 fonctions du sujet ?
+is_libft_fn() {
+	for n in $ALL; do [ "$1" = "ft_$n" ] && return 0; done
+	return 1
+}
+
+# proto_of <nom> : remplit p_ret et p_params avec le prototype du sujet
+proto_of() {
+	line=$(printf '%s\n' "$PROTOS" | grep "^$1|")
+	IFS='|' read -r _n p_ret p_params <<EOF
+$line
+EOF
+	case "$p_ret" in
+	*'*') p_sig="${p_ret}ft_$1($p_params)" ;;
+	*) p_sig="$p_ret ft_$1($p_params)" ;;
+	esac
+}
+
+# found_proto <nom> : le prototype ecrit dans libft.h (vide si la fonction n'y est pas declaree)
+found_proto() {
+	grep -v '^[[:space:]]*\(/\*\|\*\)' "$LIBFT/libft.h" | awk -v n="ft_$1" '
+		!on && $0 ~ "(^|[^A-Za-z0-9_])" n "[ \t]*\\(" { on = 1 }
+		on { s = s " " $0; if ($0 ~ /;/) { print s; exit } }' | tr -s ' \t' '  ' | sed 's/^ //; s/ ;/;/; s/( /(/'
+}
+
+# describe <test.c> : la 1re ligne (ce que fait le test) ; avec -v aussi un point par groupe de verifications
+describe() {
+	awk -v v="$VERBOSE" '
+		function clean(l) { sub(/^[ \t]*\/\* */, "", l); sub(/ *\*\/[ \t]*$/, "", l); return l }
+		NR == 1 { print clean($0); next }
+		v == 1 && /^[ \t]+\/\* .* \*\/[ \t]*$/ { n++; if (n <= 14) print "- " clean($0) }
+		END { if (v == 1 && n > 14) print "- ... (" n - 14 " autres groupes dans " FILENAME ")" }' "$1"
+}
+
+# decorate <sortie du test> <test.c> : met en forme ce que le test a ecrit sur stderr
+# - verifications KO : la ligne du CHECK, le groupe du test ou elle se trouve, obtenu/attendu
+# - sanitizer : le type d'erreur et les lignes de TON code (pas les 40 lignes de trace brute)
+decorate() {
+	awk -v testc="$2" -v maxsan="$MAX_SAN" -v lib="$LIBFT" '
+	function base(p) { sub(/^.*\//, "", p); return p }
+	function section(ln,   i) {
+		for (i = ln; i >= 1; i--) if (i in cm) return cm[i]
+		return ""
+	}
+	function emit(l) { if (nsan < maxsan) print l; else cut++; nsan++ }
+	BEGIN {
+		while ((getline l < testc) > 0) {
+			n++; src[n] = l
+			if (l ~ /^[ \t]+\/\* .* \*\/[ \t]*$/) { c = l; sub(/^[ \t]*\/\* */, "", c); sub(/ *\*\/[ \t]*$/, "", c); cm[n] = c }
+		}
+	}
+	/^  .*KO.* [^ ]+\.c:[0-9]+ / {
+		print; shown++
+		if (match($0, /[A-Za-z0-9_.\/]+\.c:[0-9]+/)) {
+			loc = substr($0, RSTART, RLENGTH); sub(/^.*:/, "", loc)
+			s = section(loc + 0); if (s != "") print "       groupe   : " s
+		}
+		inko = 1; next
+	}
+	inko && /^       / { print; next }
+	/^  \.\.\. et / { print; next }
+	{ inko = 0 }
+	/ERROR: (Address|Leak)Sanitizer/ {
+		t = $0; sub(/^.*ERROR: /, "", t); sub(/ on (unknown )?address.*$/, "", t); sub(/ \(pc .*$/, "", t)
+		emit("sanitizer : " t); frames = 0; testframe = 0; next
+	}
+	/runtime error:/ {
+		if (match($0, /[^ \/]+\.c:[0-9]+:[0-9]+: runtime error: .*/)) emit("sanitizer : " substr($0, RSTART, RLENGTH))
+		frames = 0; testframe = 0; next
+	}
+	/(allocated by thread|freed by thread)/ {
+		t = ($0 ~ /freed by/) ? "libere par :" : "alloue par :"
+		emit("            " t); frames = 0; testframe = 0; next
+	}
+	/^[ \t]*(READ|WRITE) of size/ { t = $0; sub(/^[ \t]*/, "", t); sub(/ at 0x.*$/, "", t); emit("            " t); next }
+	/(Direct|Indirect) leak of/ { t = $0; sub(/^[ \t]*/, "", t); sub(/ allocated from:.*$/, "", t); if (++leaks <= 3) emit("            " t); frames = 0; next }
+	/^[ \t]*#[0-9]+ 0x[0-9a-f]+ in / {
+		t = $0; sub(/^[ \t]*#[0-9]+ 0x[0-9a-f]+ in /, "", t)
+		fn = t; sub(/ .*$/, "", fn)
+		loc = t; sub(/^[^ ]+ /, "", loc); if (loc ~ /:[0-9]+:[0-9]+$/) sub(/:[0-9]+$/, "", loc); loc = base(loc)
+		if (loc ~ /^ft_.*\.c:[0-9]+/) {
+			if (frames++ < 4) emit("              dans " fn "  (" loc ")")
+		} else if (loc ~ /^test_ft_.*\.c:[0-9]+/ && !testframe) {
+			testframe = 1
+			ln = loc; sub(/^.*:/, "", ln); code = src[ln + 0]; sub(/^[ \t]*/, "", code)
+			emit("              appele par " loc ((ln + 0) in src ? "  " code : ""))
+		}
+		next
+	}
+	/^[ \t]*(SUMMARY|AddressSanitizer can not)/ { if (nsan == 0) emit("sanitizer : " $0); next }
+	END {
+		if (cut > 0) print "        (... " cut " lignes de trace de plus : -v)"
+	}' "$1"
+}
+
+# ---- 1. fichiers : noms exacts (casse comprise), libft.h, Makefile --------------------
+pre=0
+pre_ko() {
+	printf "${RED}[ !! ]${RESET} %s\n" "$1"
+	pre=$((pre + 1))
+}
 rm -rf "$BUILD"
-mkdir -p "$BUILD/obj"
+mkdir -p "$BUILD/obj" "$BUILD/err" "$BUILD/sym"
+ls -1A "$LIBFT" >"$BUILD/dir.txt"
+TESTDIR="tests"
+[ "$NULLMODE" = 1 ] && TESTDIR="tests/null"
+
+printf "libft_test  %s  ${DIM}(sanitizers : %s)${RESET}\n" "$LIBFT" "${KINDS:-aucun}"
+if [ "$NULLMODE" = 0 ]; then
+	{
+		echo libft.h
+		echo Makefile
+		for n in $ALL; do echo "ft_$n.c"; done
+	} >"$BUILD/expected.txt"
+	awk '
+	function lev(a, b,   i, j, la, lb, c, m) {
+		la = length(a); lb = length(b)
+		for (i = 0; i <= la; i++) d[i, 0] = i
+		for (j = 0; j <= lb; j++) d[0, j] = j
+		for (i = 1; i <= la; i++) for (j = 1; j <= lb; j++) {
+			c = (substr(a, i, 1) == substr(b, j, 1)) ? 0 : 1
+			m = d[i - 1, j] + 1
+			if (d[i, j - 1] + 1 < m) m = d[i, j - 1] + 1
+			if (d[i - 1, j - 1] + c < m) m = d[i - 1, j - 1] + c
+			d[i, j] = m
+		}
+		return d[la, lb]
+	}
+	function norm(f) { f = tolower(f); sub(/\.[^.]*$/, "", f); gsub(/_/, "", f); return f }
+	FNR == NR { ne++; expd[ne] = $0; isexp[$0] = 1; next }
+	{ nd++; ent[nd] = $0; have[$0] = 1; low[tolower($0)] = $0 }
+	END {
+		for (i = 1; i <= ne; i++) {
+			e = expd[i]
+			if (e in have) continue
+			if (tolower(e) in low) { print "CASE\t" low[tolower(e)] "\t" e; fixed[low[tolower(e)]] = 1; continue }
+			missing[++nm] = e
+			if (e == "libft.h" || e == "Makefile") print "MISSING\t" e
+		}
+		for (k = 1; k <= nd; k++) {
+			f = ent[k]
+			if (f in isexp || f in fixed) continue
+			if (f !~ /\.(c|C|cc|cpp)$/) continue
+			best = ""; bd = 99
+			for (i = 1; i <= nm; i++) {
+				e = missing[i]
+				if (e !~ /^ft_/) continue
+				dd = lev(norm(f), norm(e))
+				if (dd < bd) { bd = dd; best = e }
+			}
+			if (best != "" && bd <= 2) print "SIMILAR\t" f "\t" best
+		}
+	}' "$BUILD/expected.txt" "$BUILD/dir.txt" >"$BUILD/names.txt"
+	while IFS="$(printf '\t')" read -r kind a b; do
+		case "$kind" in
+		MISSING) pre_ko "$a : absent de $LIBFT" ;;
+		CASE) pre_ko "$a : mauvaise casse, doit s'appeler $b (marche sur Mac, casse sur Linux / PC de 42)" ;;
+		SIMILAR) pre_ko "$a : ressemble a $b (absent) : mauvais nom de fichier ?" ;;
+		esac
+	done <"$BUILD/names.txt"
+
+	# ---- 2. libft.h : compile seul, garde d'inclusion --------------------------------
+	hdr_ok=1
+	printf '#include "libft.h"\nint main(void) { return 0; }\n' >"$BUILD/hdr1.c"
+	printf '#include "libft.h"\n#include "libft.h"\nint main(void) { return 0; }\n' >"$BUILD/hdr2.c"
+	if ! cc -fsyntax-only -I"$LIBFT" "$BUILD/hdr1.c" 2>"$BUILD/err/hdr1.txt"; then
+		hdr_ok=0
+		pre_ko "libft.h : ne compile pas tout seul (il doit inclure ce dont il a besoin : stddef.h pour size_t...)"
+		show_errors "$BUILD/err/hdr1.txt" 3
+	elif ! cc -fsyntax-only -I"$LIBFT" "$BUILD/hdr2.c" 2>"$BUILD/err/hdr2.txt"; then
+		pre_ko "libft.h : inclus 2 fois il ne compile plus (garde d'inclusion #ifndef LIBFT_H / #define / #endif manquante)"
+		show_errors "$BUILD/err/hdr2.txt" 2
+	fi
+
+	# prototypes : declares dans libft.h ? comparables a ceux du sujet ?
+	: >"$BUILD/declared.txt"
+	: >"$BUILD/proto_bad.txt"
+	if [ "$hdr_ok" = 1 ]; then
+		{
+			printf '#include "libft.h"\n#include <stdio.h>\nint main(void)\n{\n'
+			for n in $ALL; do
+				[ -n "$(found_proto "$n")" ] || continue
+				echo "$n" >>"$BUILD/declared.txt"
+				proto_of "$n"
+				printf '\tif (!__builtin_types_compatible_p(__typeof__(ft_%s), %s(%s)))\n\t\tputs("%s");\n' "$n" "$p_ret" "$p_params" "$n"
+			done
+			printf '\treturn (0);\n}\n'
+		} >"$BUILD/proto.c"
+		if cc -w -I"$LIBFT" "$BUILD/proto.c" -o "$BUILD/proto" 2>"$BUILD/err/proto.txt"; then
+			"$BUILD/proto" >"$BUILD/proto_bad.txt"
+		else
+			pre_ko "libft.h : impossible de comparer les prototypes (une declaration ne compile pas ?)"
+			show_errors "$BUILD/err/proto.txt" 3
+		fi
+	fi
+	[ "$pre" -eq 0 ] && printf "${GREEN}[ OK ]${RESET} fichiers et libft.h : noms, casse, compilation, garde d'inclusion\n"
+fi
+
+# ---- 3. compilation de la libft (flags du sujet + sanitizers) --------------------
 [ "$OS" = "Darwin" ] && cc -c tests/real_malloc.c -o "$BUILD/real_malloc.o"
-broken=0
+nfiles=0
 for src in "$LIBFT"/ft_*.c; do
 	[ -f "$src" ] || continue
-	obj="$BUILD/obj/$(basename "${src%.c}").o"
-	if ! cc -Wall -Wextra -Werror $SAN $WRAP -I"$LIBFT" -c "$src" -o "$obj" 2>"$BUILD/err.txt"; then
-		printf "${RED}[ERREUR]${RESET} compilation de %s\n" "$src"
-		sed 's/^/        /' "$BUILD/err.txt"
-		broken=$((broken + 1))
+	b="$(basename "${src%.c}")"
+	nfiles=$((nfiles + 1))
+	if cc -Wall -Wextra -Werror $SAN $WRAP -I"$LIBFT" -c "$src" -o "$BUILD/obj/$b.o" 2>"$BUILD/err/$b.txt"; then
+		nm "$BUILD/obj/$b.o" 2>/dev/null | awk '$2 == "T" { print $3 }' | sed "s/^$SYM//" >"$BUILD/sym/$b.txt"
+		if grep -qx main "$BUILD/sym/$b.txt"; then
+			pre_ko "$b.c : contient un main() (interdit dans la libft, il entre en conflit avec le programme de test)"
+		fi
+	else
+		: >"$BUILD/err/$b.failed"
 	fi
 done
-ar rcs "$BUILD/libft.a" "$BUILD"/obj/*.o 2>/dev/null || {
-	printf "${RED}Aucun ft_*.c compile dans %s${RESET}\n" "$LIBFT"
-	exit 1
-}
+if [ "$nfiles" -eq 0 ] || ! ls "$BUILD"/obj/*.o >/dev/null 2>&1; then
+	# rien de compile : archive avec un objet vide (ar refuse parfois une archive sans membre)
+	echo | cc -x c -c - -o "$BUILD/obj/empty.o"
+fi
+ar rcs "$BUILD/libft.a" "$BUILD"/obj/*.o 2>/dev/null
+cat "$BUILD"/sym/*.txt 2>/dev/null | sort -u >"$BUILD/defined.txt"
 echo
 
-# ---- 2. choix des tests ------------------------------------------------------
-TESTDIR="tests"
-if [ "$1" = "--null" ]; then
-	TESTDIR="tests/null"
-	shift
+# ---- 4. choix des tests ------------------------------------------------------
+if [ "$NULLMODE" = 1 ]; then
 	echo "Mode --null : NULL en parametre (hors sujet, evite les mauvaises surprises)"
 fi
-if [ $# -gt 0 ]; then
-	wanted=""
-	for a in "$@"; do wanted="$wanted ${a#ft_}"; done
-else
-	wanted="$PART1 $PART2 $PART3"
-fi
+[ -n "$wanted" ] || wanted="$ALL"
 
-# ---- 3. un test = un programme, compile puis lance ---------------------------
+# ---- 5. un test = un programme, compile puis lance ---------------------------
 passed=0
 failed=0
 skipped=0
+ko_list=""
+detailed=0
 for name in $wanted; do
 	test_c="$TESTDIR/test_ft_$name.c"
 	if [ ! -f "$test_c" ]; then
 		[ "$TESTDIR" = "tests" ] || continue
-		printf "${RED}[ ?? ]${RESET} ft_%s : pas de test (%s)\n" "$name" "$test_c"
+		printf "${RED}[ ?? ]${RESET} ft_%s : fonction inconnue (pas de test %s)\n" "$name" "$test_c"
 		continue
 	fi
-	if ! nm "$BUILD/libft.a" 2>/dev/null | grep -q " T ${SYM}ft_$name\$"; then
-		printf "${YELLOW}[ -- ]${RESET} ft_%s : pas encore codee\n" "$name"
-		skipped=$((skipped + 1))
-		continue
+	src="$LIBFT/ft_$name.c"
+	obj="$BUILD/obj/ft_$name.o"
+	body=""     # detail de l'execution (verifications KO, sanitizer) : limite a MAX_FUNCS fonctions
+	status=""   # OK | KO | SKIP
+	head=""     # texte de la ligne de statut
+	extra=""    # lignes en dessous (deja indentees)
+	issues=0
+	pdef=$(grep -lx "ft_$name" "$BUILD"/sym/*.txt 2>/dev/null | head -n 1)
+	pdef="$(basename "${pdef:-}" .txt)"
+
+	# -- a. le fichier : absent, ne compile pas, ne definit pas la fonction
+	if [ -f "$BUILD/err/ft_$name.failed" ]; then
+		status=KO
+		head="ft_$name.c ne compile pas (-Wall -Wextra -Werror)"
+		extra="$extra
+$(show_errors "$BUILD/err/ft_$name.txt" "$MAX_SHOWN")"
+	elif [ -z "$pdef" ]; then
+		if [ -f "$src" ] && ! grep -qxF "ft_$name.c" "$BUILD/dir.txt"; then
+			status=KO
+			head="ft_$name.c : mal nomme (trouve : $(grep -ix "ft_$name.c" "$BUILD/dir.txt" | head -n 1)), renomme-le : le testeur ne compile que ft_*.c"
+		elif [ ! -f "$src" ]; then
+			status=SKIP
+			head="pas encore codee (ft_$name.c absent)"
+		elif [ -s "$BUILD/sym/ft_$name.txt" ]; then
+			status=KO
+			head="ft_$name.c ne definit pas ft_$name"
+			extra="$extra
+        il definit : $(tr '\n' ' ' <"$BUILD/sym/ft_$name.txt")(faute de frappe dans le nom ?)"
+		else
+			status=SKIP
+			head="pas encore codee (ft_$name.c ne contient aucune fonction)"
+		fi
 	fi
-	bin="$BUILD/test_ft_$name"
-	if ! cc -Wall -Wextra -Wno-unused-function $SAN $WRAP -I"$LIBFT" -Itests "$test_c" \
-		"$BUILD/libft.a" $WRAPLD $LIBBSD -o "$bin" 2>"$BUILD/err.txt"; then
-		printf "${RED}[ KO ]${RESET} ft_%s : le test ne compile pas (libft.h ?)\n" "$name"
-		head -n 15 "$BUILD/err.txt" | sed 's/^/        /'
-		failed=$((failed + 1))
-		continue
+
+	# -- b. le nom du fichier, la declaration et le prototype
+	if [ -z "$status" ]; then
+		if [ "$pdef" != "ft_$name" ]; then
+			issues=$((issues + 1))
+			extra="$extra
+        nom de fichier : ft_$name est definie dans $pdef.c, doit etre dans ft_$name.c"
+		fi
+		proto_of "$name"
+		found="$(found_proto "$name")"
+		if [ "$NULLMODE" = 0 ]; then
+			if [ "$hdr_ok" = 1 ] && [ -z "$found" ]; then
+				status=KO
+				head="ft_$name n'est pas declaree dans libft.h"
+				extra="$extra
+        a ajouter : $p_sig;"
+			elif grep -qx "$name" "$BUILD/proto_bad.txt"; then
+				issues=$((issues + 1))
+				extra="$extra
+        prototype : attendu $p_sig
+                    trouve  $found"
+			fi
+		fi
 	fi
-	output=$(run_timeout "$TIMEOUT" "$bin" 2>&1)
-	code=$?
-	case "$code" in
-	0)
-		printf "${GREEN}[ OK ]${RESET} ft_%s  %s\n" "$name" "$(printf "%s" "$output" | tail -n 1)"
+
+	# -- c. compiler et lancer le test
+	if [ -z "$status" ]; then
+		bin="$BUILD/test_ft_$name"
+		if ! cc -Wall -Wextra -Wno-unused-function $SAN $WRAP -I"$LIBFT" -Itests "$test_c" \
+			"$BUILD/libft.a" $WRAPLD $LIBBSD -o "$bin" 2>"$BUILD/err/test_$name.txt"; then
+			# non defini = ta fonction appelle une autre fonction de la libft pas encore codee ?
+			awk '
+				/undefined reference to/ { s = substr($0, index($0, "undefined reference to") + 22); if (match(s, /[A-Za-z_][A-Za-z0-9_]*/)) print substr(s, RSTART, RLENGTH) }
+				/^ *".*", referenced from/ { s = $0; sub(/^ *"/, "", s); sub(/", referenced from.*$/, "", s); print s }' \
+				"$BUILD/err/test_$name.txt" | sed "s/^$SYM//" | sort -u >"$BUILD/undef_$name.txt"
+			if [ -s "$BUILD/undef_$name.txt" ]; then
+				deps=""
+				others=""
+				for u in $(cat "$BUILD/undef_$name.txt"); do
+					if is_libft_fn "$u"; then deps="$deps $u"; else others="$others $u"; fi
+				done
+				if [ -n "$others" ]; then
+					status=KO
+					head="symbole non defini :$others"
+					extra="$extra
+        ft_$name l'utilise mais aucun ft_*.c ne le definit (fichier qui ne s'appelle pas ft_*.c ? le testeur ne compile que ft_*.c)"
+				else
+					status=SKIP
+					head="depend de$deps (pas encore codee) : pas testable"
+				fi
+			elif grep -q 'duplicate symbol\|multiple definition' "$BUILD/err/test_$name.txt"; then
+				status=KO
+				head="symbole defini 2 fois (un main() ou une fonction en double dans ta libft ?)"
+				extra="$extra
+$(grep 'duplicate symbol\|multiple definition' "$BUILD/err/test_$name.txt" | short | head -n 3 | sed 's/^/        /')"
+			else
+				status=KO
+				head="le test ne compile pas : probablement un prototype different de libft.h"
+				extra="$extra
+$(show_errors "$BUILD/err/test_$name.txt" 3)"
+			fi
+		else
+			run_timeout "$TIMEOUT" "$bin" >"$BUILD/out_$name.txt" 2>"$BUILD/err_$name.txt"
+			code=$?
+			counts="$(tail -n 1 "$BUILD/out_$name.txt" 2>/dev/null)"
+			case "$code" in
+			0)
+				status=OK
+				head="ft_$name  $counts"
+				;;
+			1)
+				status=KO
+				head="des verifications echouent ($counts)"
+				;;
+			42)
+				status=KO
+				head="erreur memoire / fuite / comportement indefini (sanitizer)"
+				;;
+			124)
+				status=KO
+				head="timeout (boucle infinie ?)"
+				;;
+			134 | 6)
+				status=KO
+				head="abort (free invalide, assert ?)"
+				;;
+			138 | 139 | 10 | 11)
+				status=KO
+				head="segfault (acces memoire invalide)"
+				;;
+			*)
+				status=KO
+				head="plantage (code $code)"
+				;;
+			esac
+			if [ "$status" = KO ]; then
+				body="$(decorate "$BUILD/err_$name.txt" "$test_c")"
+				if [ -z "$body" ] && [ "$status" = KO ]; then
+					body="$(head -n 8 "$BUILD/err_$name.txt" | cut -c 1-160)"
+				fi
+				[ -n "$body" ] && body="$(printf '%s\n' "$body" | sed 's/^/        /')"
+			fi
+		fi
+	fi
+
+	# -- d. des problemes de nom ou de prototype font echouer meme si les tests passent
+	if [ "$status" = OK ] && [ "$issues" -gt 0 ]; then
+		status=KO
+		head="ft_$name  $counts OK mais non conforme au sujet :"
+	elif [ "$status" = KO ] && [ "$issues" -gt 0 ]; then
+		: # deja liste dans $extra
+	fi
+
+	# -- e. affichage
+	case "$status" in
+	OK)
+		printf "${GREEN}[ OK ]${RESET} %s\n" "$head"
 		passed=$((passed + 1))
-		continue
+		if [ "$VERBOSE" = 1 ]; then
+			describe "$test_c" | while IFS= read -r l; do printf "        ${DIM}%s${RESET}\n" "$l"; done
+		fi
+		[ "$VERBOSE" = 1 ] && [ -n "$(printf '%s' "$extra" | tr -d ' \n')" ] && printf '%s\n' "$extra" | sed '/^$/d'
 		;;
-	1) reason="des verifications echouent" ;;
-	42) reason="erreur memoire / fuite / comportement indefini (sanitizer)" ;;
-	124) reason="timeout (boucle infinie ?)" ;;
-	*) reason="plantage (code $code)" ;;
+	SKIP)
+		printf "${YELLOW}[ -- ]${RESET} ft_%s : %s\n" "$name" "$head"
+		skipped=$((skipped + 1))
+		;;
+	KO)
+		case "$head" in
+		ft_*) printf "${RED}[ KO ]${RESET} %s\n" "$head" ;;
+		*) printf "${RED}[ KO ]${RESET} ft_%s : %s\n" "$name" "$head" ;;
+		esac
+		failed=$((failed + 1))
+		ko_list="$ko_list $name"
+		detailed=$((detailed + 1))
+		if [ "$detailed" -le "$MAX_FUNCS" ]; then
+			printf "        ${DIM}%s${RESET}\n" "$(describe "$test_c" | head -n 1)"
+			printf '%s\n%s\n' "$extra" "$body" | sed '/^[[:space:]]*$/d'
+		else
+			# trop de KO : une ligne par fonction, sauf les causes courtes (fichier, prototype, compilation)
+			printf '%s\n' "$extra" | sed '/^[[:space:]]*$/d' | head -n 2
+			printf "        ${DIM}(details : ./run_tests.sh %s)${RESET}\n" "$name"
+		fi
+		;;
 	esac
-	printf "${RED}[ KO ]${RESET} ft_%s : %s\n" "$name" "$reason"
-	printf "%s\n" "$output" | head -n 40 | sed 's/^/        /'
-	failed=$((failed + 1))
 done
 
-# ---- 4. bilan ------------------------------------------------------------------
+# ---- 6. bilan ------------------------------------------------------------------
 echo
 printf "${GREEN}%d OK${RESET}, ${RED}%d KO${RESET}, ${YELLOW}%d pas codees${RESET}\n" \
 	"$passed" "$failed" "$skipped"
-[ "$failed" -eq 0 ] && [ "$broken" -eq 0 ]
+if [ "$pre" -gt 0 ]; then
+	printf "${RED}%d probleme(s) de fichiers / libft.h${RESET} (voir en haut)\n" "$pre"
+fi
+if [ -n "$ko_list" ]; then
+	printf "A revoir :%s\n" "$ko_list"
+	printf "${DIM}relancer avec le detail : ./run_tests.sh -v%s%s${RESET}\n" "$([ "$NULLMODE" = 1 ] && echo ' --null')" "$(echo $ko_list | cut -d' ' -f1-4 | sed 's/^/ /')"
+fi
+[ "$failed" -eq 0 ] && [ "$pre" -eq 0 ]

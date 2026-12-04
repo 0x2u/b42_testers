@@ -14,8 +14,8 @@ LIBFT=/chemin/vers/libft ./run_tests.sh   # par defaut : le dossier d'ou tu lanc
 ```
 
 Prerequis : `cc` avec ASan (et UBSan si libubsan est installee, sinon le testeur s'en passe en le disant). Sur Linux, `libbsd` (`<bsd/string.h>`,
-`-lbsd`) pour comparer `strlcpy`, `strlcat` et `strnstr` a la reference ; sur Mac rien a installer (ils sont dans la libc). Sur Mac, ASan ne detecte pas les fuites :
-la partie « ne rien fuiter » des tests de `malloc` echoue ne vaut que sous Linux.
+`-lbsd`) pour comparer `strlcpy`, `strlcat` et `strnstr` a la reference ; sur Mac rien a installer (ils sont dans la libc). Sur Mac, ASan ne detecte pas les fuites : le testeur compte lui-meme les blocs
+`malloc` jamais `free` (il ne voit pas ceux de `strdup` & co de la libc, qui n'ont de toute facon rien a faire dans ta libft).
 
 Une fonction qui n'est pas encore dans ta libft est simplement marquee
 `[ -- ] pas encore codee`. Rien a configurer pendant que tu avances.
@@ -25,11 +25,16 @@ Une fonction qui n'est pas encore dans ta libft est simplement marquee
 1. **Fichiers** : `libft.h`, `Makefile` et les 43 `ft_xxx.c` doivent s'appeler exactement comme ca, **casse comprise** (`Ft_split.c` marche sur Mac, pas sur
    Linux ni sur les PC de 42). Un fichier qui ressemble a un nom attendu absent (`ft_lstaddback.c`) est signale, comme une fonction definie dans le
    mauvais fichier ou un `main()` oublie dans la libft.
-2. **libft.h** : doit compiler seul (inclure `stddef.h`...), avoir une garde d'inclusion, declarer chaque fonction, avec le prototype du sujet
-   (`int ft_lstsize(t_list *)`, `char **ft_split(char const *, char)`...).
-3. Recompile tes `ft_*.c` avec `-Wall -Wextra -Werror` et
+2. **Sujet (v1.3)**, lance seulement sur une verification complete (sans nom de fonction), dans une copie (`build/proj`) : Makefile avec `$(NAME)`, `all`,
+   `clean`, `fclean`, `re`, `cc -Wall -Wextra -Werror`, `ar` (pas `libtool`), pas de `-std=c99`, **pas de relink**, `libft.a` a la racine, `clean`/`fclean` qui
+   nettoient ce qu'il faut ; pas de variable globale ; pas de `restrict` dans `libft.h` ; pas de fichier inutile versionne dans git ; `README.md` avec la 1re
+   ligne en italique (*This activity has been created as part of the 42 curriculum by <login>.*) et les sections Description, Instructions, Resources.
+   La norme (norminette) n'est pas verifiee ici : lance `norminette` a part.
+3. **libft.h** : doit compiler seul (inclure `stddef.h`...), avoir une garde d'inclusion, declarer chaque fonction, avec le prototype du sujet
+   (`unsigned int ft_lstsize(t_list *)`, `char **ft_split(char const *, char)`...).
+4. Recompile tes `ft_*.c` avec `-Wall -Wextra -Werror` et
    `-fsanitize=address,undefined` (dans `build/`, ton repo n'est pas touche).
-4. Pour chaque fonction, compile `tests/test_ft_xxx.c` et le lance
+5. Pour chaque fonction, compile `tests/test_ft_xxx.c` et le lance
    (5 s max). Un test = un programme : un segfault n'arrete pas les autres.
 
 | Resultat | Signification |

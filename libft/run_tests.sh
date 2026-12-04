@@ -102,7 +102,7 @@ putendl_fd|void|char *, int
 putnbr_fd|void|int, int
 lstnew|t_list *|void *
 lstadd_front|void|t_list **, t_list *
-lstsize|int|t_list *
+lstsize|unsigned int|t_list *
 lstlast|t_list *|t_list *
 lstadd_back|void|t_list **, t_list *
 lstdelone|void|t_list *, void (*)(void *)
@@ -144,8 +144,9 @@ export UBSAN_OPTIONS="print_stacktrace=1:exitcode=42"
 OS="$(uname -s)"
 if [ "$OS" = "Darwin" ]; then
 	SYM="_"
-	# pas de --wrap : on renomme malloc en __wrap_malloc dans les .c compiles ici (libft et tests) ; __real_malloc vient de tests/real_malloc.c
-	WRAP="-Dmalloc=__wrap_malloc"
+	# pas de --wrap : on renomme malloc/free en __wrap_malloc/__wrap_free dans les .c compiles ici (libft et tests) ; __real_malloc/__real_free
+	# viennent de tests/real_malloc.c. Les wrappers comptent aussi les blocs jamais liberes : ASan ne detecte pas les fuites sur Mac.
+	WRAP="-Dmalloc=__wrap_malloc -Dfree=__wrap_free"
 	WRAPLD="$BUILD/real_malloc.o"
 	LIBBSD=""
 else
@@ -250,6 +251,7 @@ decorate() {
 	}
 	inko && /^       / { print; next }
 	/^  \.\.\. et / { print; next }
+	/^  fuite / || /^             / { print; next }
 	{ inko = 0 }
 	/ERROR: (Address|Leak)Sanitizer/ {
 		t = $0; sub(/^.*ERROR: /, "", t); sub(/ on (unknown )?address.*$/, "", t); sub(/ \(pc .*$/, "", t)
@@ -282,6 +284,82 @@ decorate() {
 	END {
 		if (cut > 0) print "        (... " cut " lignes de trace de plus : -v)"
 	}' "$1"
+}
+
+
+# project_check : Makefile et depot, d'apres le sujet (rules, pas de relink, ar, flags, pas de global, fichiers du depot, README)
+# Tout se passe dans une copie (build/proj) : ton dossier n'est pas touche.
+project_check() {
+	P="$BUILD/proj"
+	before=$pre
+	rm -rf "$P"
+	mkdir -p "$P"
+	(cd "$LIBFT" && tar cf - --exclude=.git --exclude='*.o' --exclude='*.a' --exclude=a.out .) | (cd "$P" && tar xf -)
+	mk() { make -C "$P" "$@" >"$BUILD/mk.txt" 2>&1; }
+	if [ ! -f "$P/Makefile" ]; then
+		return
+	fi
+	grep -Eq '^NAME[[:space:]]*[:?+]?=' "$P/Makefile" || pre_ko "Makefile : variable NAME absente"
+	grep -Eq '^\$\((NAME)\)[[:space:]]*:' "$P/Makefile" || pre_ko "Makefile : regle \$(NAME) absente"
+	for r in all clean fclean re; do
+		grep -Eq "^$r[[:space:]]*:" "$P/Makefile" || pre_ko "Makefile : regle $r absente (obligatoire : \$(NAME), all, clean, fclean, re)"
+	done
+	grep -q 'libtool' "$P/Makefile" && pre_ko "Makefile : libtool est interdit, utilise ar"
+	grep -q 'std=c99' "$P/Makefile" && pre_ko "Makefile : -std=c99 est interdit (restrict ne doit pas etre utilise)"
+	grep -v '^[[:space:]]*\(/\*\|\*\)' "$LIBFT/libft.h" | grep -qw restrict && pre_ko "libft.h : le mot-cle restrict est interdit dans tes prototypes"
+	if ! mk; then
+		pre_ko "make : echec de la compilation"
+		show_errors "$BUILD/mk.txt" 3
+		return
+	fi
+	[ -f "$P/libft.a" ] || pre_ko "make ne cree pas libft.a a la racine du depot"
+	grep -Eq '(^|[[:space:]@])ar[[:space:]]' "$P/Makefile" || pre_ko "Makefile : la bibliotheque doit etre creee avec la commande ar"
+	# pas de relink : 2e make sans rien changer = rien a faire
+	touch "$BUILD/stamp"
+	sleep 1
+	mk
+	if grep -Eq '(^|[[:space:]/])(cc|gcc|clang|ar)[[:space:]]' "$BUILD/mk.txt" || [ "$P/libft.a" -nt "$BUILD/stamp" ]; then
+		pre_ko "Makefile : relink ! un 2e make sans rien changer recompile ou refait libft.a"
+	fi
+	# flags et compilateur : ce que make lancerait depuis zero
+	mk fclean
+	make -C "$P" -n >"$BUILD/mkn.txt" 2>&1
+	if ! grep -Eq '(^|[[:space:]/])cc[[:space:]]' "$BUILD/mkn.txt"; then
+		pre_ko "Makefile : le sujet impose le compilateur cc (gcc / clang ecrits en dur ?)"
+	fi
+	for f in -Wall -Wextra -Werror; do
+		grep -q -- "$f" "$BUILD/mkn.txt" || pre_ko "Makefile : le flag $f n'est pas passe a la compilation"
+	done
+	# clean / fclean / re
+	mk
+	mk clean
+	if [ -n "$(find "$P" -name '*.o' 2>/dev/null | head -n 1)" ]; then pre_ko "make clean : des .o restent"; fi
+	[ -f "$P/libft.a" ] || pre_ko "make clean : ne doit pas supprimer libft.a (c'est le role de fclean)"
+	mk fclean
+	[ -f "$P/libft.a" ] && pre_ko "make fclean : libft.a n'est pas supprimee"
+	if ! mk re || [ ! -f "$P/libft.a" ]; then pre_ko "make re : echec"; fi
+	# variables globales (symboles de donnees exportes) : interdit
+	globals=$(nm "$P/libft.a" 2>/dev/null | awk '$2 ~ /^[BDCS]$/ { sub(/^_/, "", $3); printf "%s ", $3 }')
+	[ -z "$globals" ] || pre_ko "variable globale interdite : $globals(static dans la fonction si besoin)"
+	# depot : fichiers inutiles (interdits) et tout a la racine
+	if git -C "$LIBFT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+		extra=$(git -C "$LIBFT" ls-files . | grep -v -E '^(Makefile|libft\.h|ft_[a-z_0-9]+\.c|README\.md|\.gitignore)$' | tr '\n' ' ')
+		[ -z "$extra" ] || pre_ko "fichiers versionnes qui ne devraient pas l'etre (fichier inutile = interdit) : $extra"
+	fi
+	# README : 1re ligne en italique + sections
+	if [ ! -f "$LIBFT/README.md" ]; then
+		pre_ko "README.md absent (obligatoire a la racine)"
+	else
+		first=$(head -n 1 "$LIBFT/README.md")
+		case "$first" in
+		'*This activity has been created as part of the 42 curriculum by '*'*' | '_This activity has been created as part of the 42 curriculum by '*'_') ;;
+		*) pre_ko "README.md : la 1re ligne doit etre en italique : *This activity has been created as part of the 42 curriculum by <login>.*" ;;
+		esac
+		for sec in Description Instructions Resources; do
+			grep -Eqi "^#+[[:space:]]*$sec" "$LIBFT/README.md" || pre_ko "README.md : section \"$sec\" absente"
+		done
+	fi
+	[ "$pre" -eq "$before" ] && printf "${GREEN}[ OK ]${RESET} Makefile et depot : regles, pas de relink, cc -Wall -Wextra -Werror, ar, pas de globale, README\n"
 }
 
 # ---- 1. fichiers : noms exacts (casse comprise), libft.h, Makefile --------------------
@@ -385,6 +463,8 @@ if [ "$NULLMODE" = 0 ]; then
 		fi
 	fi
 	[ "$pre" -eq 0 ] && printf "${GREEN}[ OK ]${RESET} fichiers et libft.h : noms, casse, compilation, garde d'inclusion\n"
+	# Makefile / depot : seulement pour une verification complete (pas quand on cible une fonction)
+	[ -z "$wanted" ] && project_check
 fi
 
 # ---- 3. compilation de la libft (flags du sujet + sanitizers) --------------------

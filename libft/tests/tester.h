@@ -149,13 +149,20 @@ static void	info(const char *fmt, ...)
 	va_end(ap);
 }
 
+static int	leak_check(void); /* definie plus bas, avec les wrappers de malloc */
+
 static int	test_end(void)
 {
+	int	leak;
+
 	if (g_fails > g_max_shown)
 		fprintf(stderr, "  ... et %d autres verifications KO (non detaillees)\n",
 			g_fails - g_max_shown);
+	leak = (g_fails == 0 && leak_check());
 	printf("%d/%d\n", g_checks - g_fails, g_checks);
 	fflush(stdout);
+	if (leak)
+		return (42);
 	return (g_fails != 0);
 }
 
@@ -467,9 +474,102 @@ static void	check_output(int fd, const void *want, size_t n, const char *expr,
 
 void		*__real_malloc(size_t size);
 
+/*
+** macOS : ASan n'y detecte pas les fuites (LeakSanitizer absent). On compte donc nous-memes : __wrap_malloc note chaque bloc
+** (et la fonction qui l'a demande), __wrap_free l'oublie, et test_end() signale ceux qui restent. Les blocs qui ne viennent pas
+** de malloc (strdup de la libc...) ne sont pas suivis, leur free est ignore.
+*/
+# ifdef __APPLE__
+#  include <dlfcn.h>
+#  define LIVE_SLOTS 65536
+#  define TOMB ((void *)1)
+
+void		__real_free(void *ptr);
+
+static void	*g_live[LIVE_SLOTS];
+static void	*g_live_from[LIVE_SLOTS];
+
+static size_t	live_next(size_t i)
+{
+	return ((i + 1) & (LIVE_SLOTS - 1));
+}
+
+static void	live_add(void *p, void *from)
+{
+	size_t	i;
+	size_t	n;
+
+	i = ((uintptr_t)p >> 4) & (LIVE_SLOTS - 1);
+	n = 0;
+	while (n++ < LIVE_SLOTS)
+	{
+		if (g_live[i] == NULL || g_live[i] == TOMB)
+		{
+			g_live[i] = p;
+			g_live_from[i] = from;
+			return ;
+		}
+		i = live_next(i);
+	}
+}
+
+static void	live_del(void *p)
+{
+	size_t	i;
+	size_t	n;
+
+	i = ((uintptr_t)p >> 4) & (LIVE_SLOTS - 1);
+	n = 0;
+	while (n++ < LIVE_SLOTS && g_live[i] != NULL)
+	{
+		if (g_live[i] == p)
+		{
+			g_live[i] = TOMB;
+			return ;
+		}
+		i = live_next(i);
+	}
+}
+
+void	__wrap_free(void *ptr)
+{
+	if (ptr != NULL)
+		live_del(ptr);
+	__real_free(ptr);
+}
+
+/* nombre de blocs jamais liberes ; *from = qui a alloue le premier */
+static int	live_count(void **from)
+{
+	size_t	i;
+	int		n;
+
+	n = 0;
+	i = 0;
+	while (i < LIVE_SLOTS)
+	{
+		if (g_live[i] != NULL && g_live[i] != TOMB && n++ == 0)
+			*from = g_live_from[i];
+		i++;
+	}
+	return (n);
+}
+# endif
+
 static int	g_fail_at;
 static int	g_malloc_calls;
 static int	g_malloc_failed;
+
+# ifdef __APPLE__
+static void	*track_malloc(void *p, void *from)
+{
+	if (p != NULL)
+		live_add(p, from);
+	return (p);
+}
+# else
+#  define track_malloc(p, from) (p)
+# endif
 
 void	*__wrap_malloc(size_t size)
 {
@@ -482,7 +582,7 @@ void	*__wrap_malloc(size_t size)
 			return (NULL);
 		}
 	}
-	return (__real_malloc(size));
+	return (track_malloc(__real_malloc(size), __builtin_return_address(0)));
 }
 
 /* le n-ieme malloc a partir de maintenant renverra NULL */
@@ -498,6 +598,30 @@ static int	malloc_disarm(void)
 {
 	g_fail_at = 0;
 	return (g_malloc_failed);
+}
+
+/* macOS : 1 si des blocs de malloc n'ont jamais ete liberes (sur Linux, c'est LeakSanitizer qui s'en charge) */
+static int	leak_check(void)
+{
+# ifdef __APPLE__
+	void	*from;
+	Dl_info	dl;
+	int		n;
+
+	from = NULL;
+	n = live_count(&from);
+	if (n == 0)
+		return (0);
+	fprintf(stderr, "  fuite    : %d bloc(s) alloue(s) avec malloc et jamais libere(s)\n", n);
+	if (dladdr(from, &dl) && dl.dli_sname != NULL && strncmp(dl.dli_sname, "ft_", 3) == 0)
+		fprintf(stderr, "             par exemple alloue dans %s\n", dl.dli_sname);
+	else if (dladdr(from, &dl) && dl.dli_sname != NULL)
+		fprintf(stderr, "             par exemple alloue dans %s (fonction du test ou helper : ce que ta fonction devait liberer ?)\n",
+			dl.dli_sname);
+	return (1);
+# else
+	return (0);
+# endif
 }
 
 #endif

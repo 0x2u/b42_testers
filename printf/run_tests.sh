@@ -101,6 +101,19 @@ else
 	WRAP=""
 	WRAPLD="-Wl,--wrap=malloc"
 fi
+
+# nm lit-il les objets d'ici ? Sinon ft_printf serait « definie nulle part » : on saute ces controles en le disant.
+NM_OK=0
+probe="$(mktemp -d)" && {
+	printf 'int b42_probe(void){return 0;}\n' >"$probe/p.c"
+	if cc -c "$probe/p.c" -o "$probe/p.o" 2>/dev/null && nm "$probe/p.o" 2>/dev/null | awk '$2 == "T" { print $3 }' | grep -qx "${SYM}b42_probe"; then
+		NM_OK=1
+	fi
+	rm -rf "$probe"
+}
+if [ "$NM_OK" = 0 ]; then
+	printf "${YELLOW}nm ne lit pas les objets sur cette machine (nm : %s) : controles ft_printf defini / fonctions interdites sautes${RESET}\n" "$(command -v nm || echo absent)"
+fi
 if command -v timeout >/dev/null 2>&1; then
 	run_timeout() { timeout "$@"; }
 elif command -v gtimeout >/dev/null 2>&1; then
@@ -305,7 +318,7 @@ project_check() {
 		return
 	fi
 	[ -f "$M/libftprintf.a" ] || pk "make ne cree pas libftprintf.a a la racine du depot"
-	nm "$M/libftprintf.a" 2>/dev/null | grep -Eq " T _?ft_printf\$" || pk "libftprintf.a ne contient pas ft_printf"
+	[ "$NM_OK" = 0 ] || nm "$M/libftprintf.a" 2>/dev/null | grep -Eq " T _?ft_printf\$" || pk "libftprintf.a ne contient pas ft_printf"
 	# pas de relink : un 2e make sans rien changer ne doit rien lancer (make -n : affiche sans executer)
 	make -C "$M" -n >"$BUILD/mkr.txt" 2>&1
 	if grep -Eq '(^|[[:space:]/])(cc|gcc|clang|ar)[[:space:]]' "$BUILD/mkr.txt"; then
@@ -435,7 +448,7 @@ if [ "$nfiles" -eq 0 ]; then
 	exit 1
 fi
 ar rcs "$BUILD/libftprintf.a" "$BUILD"/obj/*.o 2>/dev/null
-if ! nm "$BUILD/libftprintf.a" 2>/dev/null | grep -Eq " T _?ft_printf\$"; then
+if [ "$NM_OK" = 1 ] && ! nm "$BUILD/libftprintf.a" 2>/dev/null | grep -Eq " T _?ft_printf\$"; then
 	if [ "$broken" -gt 0 ]; then
 		printf "${RED}Aucun test lance : ft_printf n'est pas compile (erreurs ci-dessus)${RESET}\n"
 	else

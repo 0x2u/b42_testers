@@ -11,6 +11,8 @@
 # include <ctype.h>
 # ifdef __APPLE__
 #  include <string.h>
+# elif defined(B42_NO_BSD)
+#  include <string.h>
 # else
 #  include <bsd/string.h>
 # endif
@@ -24,6 +26,15 @@
 # include <strings.h>
 # include <sys/stat.h>
 # include <unistd.h>
+/* libbsd absente (PC de 42) : run_tests.sh compile tests/bsd_ref.c avec -DB42_NO_BSD, les versions de reference BSD sont alors celles-la */
+# ifdef B42_NO_BSD
+size_t	b42_strlcpy(char *dst, const char *src, size_t siz);
+size_t	b42_strlcat(char *dst, const char *src, size_t siz);
+char	*b42_strnstr(const char *big, const char *little, size_t len);
+#  define strlcpy b42_strlcpy
+#  define strlcat b42_strlcat
+#  define strnstr b42_strnstr
+# endif
 # include "libft.h"
 
 /* ------------------------------------------------------------------------- */

@@ -155,6 +155,30 @@ else
 	WRAPLD="-Wl,--wrap=malloc"
 	LIBBSD="-lbsd"
 fi
+
+# Outils de la machine : nm lit-il les objets d'ici ? libbsd est-elle installee ? Sans nm, aucune fonction ne serait reconnue (« pas codee »
+# partout) : on le dit et on se fie alors aux noms de fichiers. Sans libbsd, strlcpy / strlcat / strnstr de reference viennent de tests/bsd_ref.c.
+NM_OK=0
+BSD_OK=1
+probe="$(mktemp -d)" && {
+	printf 'int b42_probe(void){return 0;}\n' >"$probe/p.c"
+	if cc -c "$probe/p.c" -o "$probe/p.o" 2>/dev/null && nm "$probe/p.o" 2>/dev/null | awk '$2 == "T" { print $3 }' | grep -qx "${SYM}b42_probe"; then
+		NM_OK=1
+	fi
+	if [ "$OS" != "Darwin" ]; then
+		BSD_OK=0
+		printf '#include <bsd/string.h>\nint main(void){char b[2];return (int)strlcpy(b, "", 2);}\n' >"$probe/b.c"
+		if cc "$probe/b.c" -lbsd -o "$probe/b" 2>/dev/null && "$probe/b"; then BSD_OK=1; fi
+	fi
+	rm -rf "$probe"
+}
+if [ "$NM_OK" = 0 ]; then
+	printf "${YELLOW}nm ne lit pas les objets sur cette machine (nm : %s) : les fonctions sont reconnues d'apres les noms de fichiers ft_*.c${RESET}\n" "$(command -v nm || echo absent)"
+fi
+if [ "$BSD_OK" = 0 ]; then
+	LIBBSD="-DB42_NO_BSD tests/bsd_ref.c"
+	printf "${YELLOW}libbsd absente ici : strlcpy, strlcat et strnstr de reference viennent de tests/bsd_ref.c${RESET}\n"
+fi
 if command -v timeout >/dev/null 2>&1; then
 	run_timeout() { timeout "$@"; }
 elif command -v gtimeout >/dev/null 2>&1; then
@@ -505,13 +529,17 @@ fi
 
 # ---- 3. compilation de la libft (flags du sujet + sanitizers), un fichier par processus -------
 [ "$OS" = "Darwin" ] && cc -c tests/real_malloc.c -o "$BUILD/real_malloc.o"
-export SAN WRAP WRAPLD LIBBSD LIBFT BUILD TESTDIR TIMEOUT SYM
+export SAN WRAP WRAPLD LIBBSD LIBFT BUILD TESTDIR TIMEOUT SYM NM_OK
 cat >"$BUILD/cc_one.sh" <<'EOF'
 #!/bin/sh
 src="$1"
 b="$(basename "${src%.c}")"
 if cc -Wall -Wextra -Werror $SAN $WRAP -I"$LIBFT" -c "$src" -o "$BUILD/obj/$b.o" 2>"$BUILD/err/$b.txt"; then
-	nm "$BUILD/obj/$b.o" 2>/dev/null | awk '$2 == "T" { print $3 }' | sed "s/^$SYM//" >"$BUILD/sym/$b.txt"
+	if [ "$NM_OK" = 1 ]; then
+		nm "$BUILD/obj/$b.o" 2>/dev/null | awk '$2 == "T" { print $3 }' | sed "s/^$SYM//" >"$BUILD/sym/$b.txt"
+	else
+		echo "$b" >"$BUILD/sym/$b.txt"
+	fi
 else
 	: >"$BUILD/err/$b.failed"
 fi

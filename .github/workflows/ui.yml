@@ -19,7 +19,7 @@ jobs:
       - name: Syntaxe des scripts des testeurs
         run: |
           for f in */run_tests.sh */tests/*.sh; do
-            [ -f "$f" ] && sh -n "$f"
+            if [ -f "$f" ]; then sh -n "$f"; fi
           done
 
       - name: Valider les evenements d'exemple

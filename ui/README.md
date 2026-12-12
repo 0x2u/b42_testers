@@ -19,6 +19,7 @@ make                 # cc -std=c99 -Wall -Wextra -O2 -o b42ui b42ui.c
 |---|---|
 | `←↑↓→` ou `hjkl` | choisir une unite |
 | `c` ou `Tab` | basculer entre le test et ta fonction |
+| `PgUp` `PgDn` (ou `[` `]`) | faire defiler le code |
 | `r` | relancer l'unite choisie (ou suivie) |
 | `w` | mode watch : relance quand un fichier de ton projet change |
 | `Entree` | terminal etroit : afficher le debugger a la place de la grille |

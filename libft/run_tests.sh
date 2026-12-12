@@ -47,7 +47,10 @@ if [ -n "${B42_EVENTS:-}" ]; then
 	*) B42_EVENTS="$PWD/$B42_EVENTS" ;;
 	esac
 	export B42_EVENTS
-	: >"$B42_EVENTS"
+	if ! { printf '' >"$B42_EVENTS"; } 2>/dev/null; then
+		printf "B42_EVENTS : impossible d'ecrire %s, pas d'evenements\n" "$B42_EVENTS" >&2
+		unset B42_EVENTS
+	fi
 fi
 
 LIBFT_IN="${LIBFT:-$PWD}" # par defaut : le dossier d'ou tu lances le script (ta libft)
@@ -207,6 +210,16 @@ case "$JOBS" in '' | *[!0-9]* | 0) JOBS=4 ;; esac
 cd "$(dirname "$0")" || exit 1
 if [ -z "$LIBFT" ] || [ ! -f "$LIBFT/libft.h" ]; then
 	printf "${RED}libft.h introuvable dans %s${RESET} (LIBFT=chemin)\n" "$LIBFT_IN"
+	if [ -n "${B42_EVENTS:-}" ]; then
+		# pas encore de build/ ni de ev : on ecrit les 3 evenements a la main (hello, pre ko, done)
+		e_dir="$(printf '%s' "$LIBFT_IN" | tr '\t\r\n' '   ' | cut -c 1-110)"
+		e_dir="${e_dir:--}"
+		{
+			printf 'hello\tlibft\t%.160s\t%s\t%.160s\t%.160s\n' "$e_dir" "${KINDS:--}" "$e_dir" "$(pwd | tr '\t\r\n' '   ')"
+			printf 'pre\tko\tlibft.h introuvable dans %s (LIBFT=chemin)\n' "$e_dir"
+			printf 'done\t0\t0\t0\n'
+		} >>"$B42_EVENTS"
+	fi
 	exit 1
 fi
 

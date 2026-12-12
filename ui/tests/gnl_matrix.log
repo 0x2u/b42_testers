@@ -1,0 +1,456 @@
+hello	gnl	~/gnl	address,undefined	/nonexistent/project/42/gnl	/nonexistent/project/42/b42_testers/gnl
+layout	matrix	1	2	3	5	10	42	100	1000	9999	10000000
+group	tests
+fn	files@1
+fn	files@2
+fn	files@3
+fn	files@5
+fn	files@10
+fn	files@42
+fn	files@100
+fn	files@1000
+fn	files@9999
+fn	files@10000000
+fn	pipe@1
+fn	pipe@2
+fn	pipe@3
+fn	pipe@5
+fn	pipe@10
+fn	pipe@42
+fn	pipe@100
+fn	pipe@1000
+fn	pipe@9999
+fn	pipe@10000000
+fn	stdin@1
+fn	stdin@2
+fn	stdin@3
+fn	stdin@5
+fn	stdin@10
+fn	stdin@42
+fn	stdin@100
+fn	stdin@1000
+fn	stdin@9999
+fn	stdin@10000000
+fn	errors@1
+fn	errors@2
+fn	errors@3
+fn	errors@5
+fn	errors@10
+fn	errors@42
+fn	errors@100
+fn	errors@1000
+fn	errors@9999
+fn	errors@10000000
+fn	read_little@1
+fn	read_little@2
+fn	read_little@3
+fn	read_little@5
+fn	read_little@10
+fn	read_little@42
+fn	read_little@100
+fn	read_little@1000
+fn	read_little@9999
+fn	read_little@10000000
+fn	read_fail@1
+fn	read_fail@2
+fn	read_fail@3
+fn	read_fail@5
+fn	read_fail@10
+fn	read_fail@42
+fn	read_fail@100
+fn	read_fail@1000
+fn	read_fail@9999
+fn	read_fail@10000000
+fn	malloc_fail@1
+fn	malloc_fail@2
+fn	malloc_fail@3
+fn	malloc_fail@5
+fn	malloc_fail@10
+fn	malloc_fail@42
+fn	malloc_fail@100
+fn	malloc_fail@1000
+fn	malloc_fail@9999
+fn	malloc_fail@10000000
+fn	special@1
+fn	special@2
+fn	special@3
+fn	special@5
+fn	special@10
+fn	special@42
+fn	special@100
+fn	special@1000
+fn	special@9999
+fn	special@10000000
+fn	big@1
+fn	big@2
+fn	big@3
+fn	big@5
+fn	big@10
+fn	big@42
+fn	big@100
+fn	big@1000
+fn	big@9999
+fn	big@10000000
+pre	ok	sujet : fichiers, header, compile avec et sans BUFFER_SIZE
+phase	tests
+start	files@1
+check	files@1	5	0	tests/test_files.c	12	get_next_line(fd)	x	x	-
+fin	files@1	0	5
+ok	files@1	5
+start	files@2
+check	files@2	5	0	tests/test_files.c	12	get_next_line(fd)	x	x	-
+fin	files@2	0	5
+ok	files@2	5
+start	files@3
+check	files@3	5	0	tests/test_files.c	12	get_next_line(fd)	x	x	-
+fin	files@3	0	5
+ok	files@3	5
+start	files@5
+check	files@5	5	0	tests/test_files.c	12	get_next_line(fd)	x	x	-
+fin	files@5	0	5
+ok	files@5	5
+start	files@10
+check	files@10	5	0	tests/test_files.c	12	get_next_line(fd)	x	x	-
+fin	files@10	0	5
+ok	files@10	5
+start	files@42
+check	files@42	5	0	tests/test_files.c	12	get_next_line(fd)	x	x	-
+fin	files@42	0	5
+ok	files@42	5
+start	files@100
+check	files@100	5	0	tests/test_files.c	12	get_next_line(fd)	x	x	-
+fin	files@100	0	5
+ok	files@100	5
+start	files@1000
+check	files@1000	5	0	tests/test_files.c	12	get_next_line(fd)	x	x	-
+fin	files@1000	0	5
+ok	files@1000	5
+start	files@9999
+check	files@9999	5	0	tests/test_files.c	12	get_next_line(fd)	x	x	-
+fin	files@9999	0	5
+ok	files@9999	5
+start	files@10000000
+check	files@10000000	5	0	tests/test_files.c	12	get_next_line(fd)	x	x	-
+fin	files@10000000	0	5
+ok	files@10000000	5
+start	pipe@1
+check	pipe@1	5	0	tests/test_pipe.c	12	get_next_line(fd)	x	x	-
+fin	pipe@1	0	5
+ok	pipe@1	5
+start	pipe@2
+check	pipe@2	5	0	tests/test_pipe.c	12	get_next_line(fd)	x	x	-
+fin	pipe@2	0	5
+ok	pipe@2	5
+start	pipe@3
+check	pipe@3	5	0	tests/test_pipe.c	12	get_next_line(fd)	x	x	-
+fin	pipe@3	0	5
+ok	pipe@3	5
+start	pipe@5
+check	pipe@5	5	0	tests/test_pipe.c	12	get_next_line(fd)	x	x	-
+fin	pipe@5	0	5
+ok	pipe@5	5
+start	pipe@10
+check	pipe@10	12	0	tests/test_pipe.c	31	get_next_line(fd)	ab\ncd	ab\nc	line = 2
+fin	pipe@10	1	12
+ko	pipe@10	tests/test_pipe.c	31	get_next_line(fd)	ab\ncd	ab\nc	value	-	0	0	-
+start	pipe@42
+check	pipe@42	12	0	tests/test_pipe.c	31	get_next_line(fd)	ab\ncd	ab\nc	line = 2
+fin	pipe@42	1	12
+ko	pipe@42	tests/test_pipe.c	31	get_next_line(fd)	ab\ncd	ab\nc	value	-	0	0	-
+start	pipe@100
+check	pipe@100	5	0	tests/test_pipe.c	12	get_next_line(fd)	x	x	-
+fin	pipe@100	0	5
+ok	pipe@100	5
+start	pipe@1000
+check	pipe@1000	5	0	tests/test_pipe.c	12	get_next_line(fd)	x	x	-
+fin	pipe@1000	0	5
+ok	pipe@1000	5
+start	pipe@9999
+check	pipe@9999	5	0	tests/test_pipe.c	12	get_next_line(fd)	x	x	-
+fin	pipe@9999	0	5
+ok	pipe@9999	5
+start	pipe@10000000
+check	pipe@10000000	5	0	tests/test_pipe.c	12	get_next_line(fd)	x	x	-
+fin	pipe@10000000	0	5
+ok	pipe@10000000	5
+start	stdin@1
+check	stdin@1	5	0	tests/test_stdin.c	12	get_next_line(fd)	x	x	-
+fin	stdin@1	0	5
+ok	stdin@1	5
+start	stdin@2
+check	stdin@2	5	0	tests/test_stdin.c	12	get_next_line(fd)	x	x	-
+fin	stdin@2	0	5
+ok	stdin@2	5
+start	stdin@3
+check	stdin@3	5	0	tests/test_stdin.c	12	get_next_line(fd)	x	x	-
+fin	stdin@3	0	5
+ok	stdin@3	5
+start	stdin@5
+check	stdin@5	5	0	tests/test_stdin.c	12	get_next_line(fd)	x	x	-
+fin	stdin@5	0	5
+ok	stdin@5	5
+start	stdin@10
+check	stdin@10	5	0	tests/test_stdin.c	12	get_next_line(fd)	x	x	-
+fin	stdin@10	0	5
+ok	stdin@10	5
+start	stdin@42
+check	stdin@42	5	0	tests/test_stdin.c	12	get_next_line(fd)	x	x	-
+fin	stdin@42	0	5
+ok	stdin@42	5
+start	stdin@100
+check	stdin@100	5	0	tests/test_stdin.c	12	get_next_line(fd)	x	x	-
+fin	stdin@100	0	5
+ok	stdin@100	5
+start	stdin@1000
+check	stdin@1000	5	0	tests/test_stdin.c	12	get_next_line(fd)	x	x	-
+fin	stdin@1000	0	5
+ok	stdin@1000	5
+start	stdin@9999
+check	stdin@9999	5	0	tests/test_stdin.c	12	get_next_line(fd)	x	x	-
+fin	stdin@9999	0	5
+ok	stdin@9999	5
+start	stdin@10000000
+check	stdin@10000000	5	0	tests/test_stdin.c	12	get_next_line(fd)	x	x	-
+fin	stdin@10000000	0	5
+ok	stdin@10000000	5
+start	errors@1
+check	errors@1	5	0	tests/test_errors.c	12	get_next_line(fd)	x	x	-
+fin	errors@1	0	5
+ok	errors@1	5
+start	errors@2
+check	errors@2	5	0	tests/test_errors.c	12	get_next_line(fd)	x	x	-
+fin	errors@2	0	5
+ok	errors@2	5
+start	errors@3
+check	errors@3	5	0	tests/test_errors.c	12	get_next_line(fd)	x	x	-
+fin	errors@3	0	5
+ok	errors@3	5
+start	errors@5
+check	errors@5	5	0	tests/test_errors.c	12	get_next_line(fd)	x	x	-
+fin	errors@5	0	5
+ok	errors@5	5
+start	errors@10
+check	errors@10	5	0	tests/test_errors.c	12	get_next_line(fd)	x	x	-
+fin	errors@10	0	5
+ok	errors@10	5
+start	errors@42
+check	errors@42	5	0	tests/test_errors.c	12	get_next_line(fd)	x	x	-
+fin	errors@42	0	5
+ok	errors@42	5
+start	errors@100
+check	errors@100	5	0	tests/test_errors.c	12	get_next_line(fd)	x	x	-
+fin	errors@100	0	5
+ok	errors@100	5
+start	errors@1000
+check	errors@1000	5	0	tests/test_errors.c	12	get_next_line(fd)	x	x	-
+fin	errors@1000	0	5
+ok	errors@1000	5
+start	errors@9999
+check	errors@9999	5	0	tests/test_errors.c	12	get_next_line(fd)	x	x	-
+fin	errors@9999	0	5
+ok	errors@9999	5
+start	errors@10000000
+check	errors@10000000	5	0	tests/test_errors.c	12	get_next_line(fd)	x	x	-
+fin	errors@10000000	0	5
+ok	errors@10000000	5
+start	read_little@1
+check	read_little@1	5	0	tests/test_read_little.c	12	get_next_line(fd)	x	x	-
+fin	read_little@1	0	5
+ok	read_little@1	5
+start	read_little@2
+check	read_little@2	5	0	tests/test_read_little.c	12	get_next_line(fd)	x	x	-
+fin	read_little@2	0	5
+ok	read_little@2	5
+start	read_little@3
+check	read_little@3	5	0	tests/test_read_little.c	12	get_next_line(fd)	x	x	-
+fin	read_little@3	0	5
+ok	read_little@3	5
+start	read_little@5
+check	read_little@5	5	0	tests/test_read_little.c	12	get_next_line(fd)	x	x	-
+fin	read_little@5	0	5
+ok	read_little@5	5
+start	read_little@10
+check	read_little@10	5	0	tests/test_read_little.c	12	get_next_line(fd)	x	x	-
+fin	read_little@10	0	5
+ok	read_little@10	5
+start	read_little@42
+check	read_little@42	5	0	tests/test_read_little.c	12	get_next_line(fd)	x	x	-
+fin	read_little@42	0	5
+ok	read_little@42	5
+start	read_little@100
+check	read_little@100	5	0	tests/test_read_little.c	12	get_next_line(fd)	x	x	-
+fin	read_little@100	0	5
+ok	read_little@100	5
+start	read_little@1000
+check	read_little@1000	5	0	tests/test_read_little.c	12	get_next_line(fd)	x	x	-
+fin	read_little@1000	0	5
+ok	read_little@1000	5
+start	read_little@9999
+check	read_little@9999	5	0	tests/test_read_little.c	12	get_next_line(fd)	x	x	-
+fin	read_little@9999	0	5
+ok	read_little@9999	5
+start	read_little@10000000
+check	read_little@10000000	5	0	tests/test_read_little.c	12	get_next_line(fd)	x	x	-
+fin	read_little@10000000	0	5
+ok	read_little@10000000	5
+start	read_fail@1
+inject	read_fail@1	read	3	8
+fin	read_fail@1	42	3
+ko	read_fail@1	tests/test_read_fail.c	20	get_next_line(fd)	-	-	sanitizer	get_next_line.c	58	41	AddressSanitizer : detected memory leaks|bloc non libere quand read echoue
+start	read_fail@2
+check	read_fail@2	5	0	tests/test_read_fail.c	12	get_next_line(fd)	x	x	-
+fin	read_fail@2	0	5
+ok	read_fail@2	5
+start	read_fail@3
+check	read_fail@3	5	0	tests/test_read_fail.c	12	get_next_line(fd)	x	x	-
+fin	read_fail@3	0	5
+ok	read_fail@3	5
+start	read_fail@5
+check	read_fail@5	5	0	tests/test_read_fail.c	12	get_next_line(fd)	x	x	-
+fin	read_fail@5	0	5
+ok	read_fail@5	5
+start	read_fail@10
+check	read_fail@10	5	0	tests/test_read_fail.c	12	get_next_line(fd)	x	x	-
+fin	read_fail@10	0	5
+ok	read_fail@10	5
+start	read_fail@42
+check	read_fail@42	5	0	tests/test_read_fail.c	12	get_next_line(fd)	x	x	-
+fin	read_fail@42	0	5
+ok	read_fail@42	5
+start	read_fail@100
+check	read_fail@100	5	0	tests/test_read_fail.c	12	get_next_line(fd)	x	x	-
+fin	read_fail@100	0	5
+ok	read_fail@100	5
+start	read_fail@1000
+check	read_fail@1000	5	0	tests/test_read_fail.c	12	get_next_line(fd)	x	x	-
+fin	read_fail@1000	0	5
+ok	read_fail@1000	5
+start	read_fail@9999
+check	read_fail@9999	5	0	tests/test_read_fail.c	12	get_next_line(fd)	x	x	-
+fin	read_fail@9999	0	5
+ok	read_fail@9999	5
+start	read_fail@10000000
+check	read_fail@10000000	5	0	tests/test_read_fail.c	12	get_next_line(fd)	x	x	-
+fin	read_fail@10000000	0	5
+ok	read_fail@10000000	5
+start	malloc_fail@1
+check	malloc_fail@1	5	0	tests/test_malloc_fail.c	12	get_next_line(fd)	x	x	-
+fin	malloc_fail@1	0	5
+ok	malloc_fail@1	5
+start	malloc_fail@2
+check	malloc_fail@2	5	0	tests/test_malloc_fail.c	12	get_next_line(fd)	x	x	-
+fin	malloc_fail@2	0	5
+ok	malloc_fail@2	5
+start	malloc_fail@3
+check	malloc_fail@3	5	0	tests/test_malloc_fail.c	12	get_next_line(fd)	x	x	-
+fin	malloc_fail@3	0	5
+ok	malloc_fail@3	5
+start	malloc_fail@5
+check	malloc_fail@5	5	0	tests/test_malloc_fail.c	12	get_next_line(fd)	x	x	-
+fin	malloc_fail@5	0	5
+ok	malloc_fail@5	5
+start	malloc_fail@10
+check	malloc_fail@10	5	0	tests/test_malloc_fail.c	12	get_next_line(fd)	x	x	-
+fin	malloc_fail@10	0	5
+ok	malloc_fail@10	5
+start	malloc_fail@42
+check	malloc_fail@42	5	0	tests/test_malloc_fail.c	12	get_next_line(fd)	x	x	-
+fin	malloc_fail@42	0	5
+ok	malloc_fail@42	5
+start	malloc_fail@100
+check	malloc_fail@100	5	0	tests/test_malloc_fail.c	12	get_next_line(fd)	x	x	-
+fin	malloc_fail@100	0	5
+ok	malloc_fail@100	5
+start	malloc_fail@1000
+check	malloc_fail@1000	5	0	tests/test_malloc_fail.c	12	get_next_line(fd)	x	x	-
+fin	malloc_fail@1000	0	5
+ok	malloc_fail@1000	5
+start	malloc_fail@9999
+check	malloc_fail@9999	5	0	tests/test_malloc_fail.c	12	get_next_line(fd)	x	x	-
+fin	malloc_fail@9999	0	5
+ok	malloc_fail@9999	5
+start	malloc_fail@10000000
+check	malloc_fail@10000000	5	0	tests/test_malloc_fail.c	12	get_next_line(fd)	x	x	-
+fin	malloc_fail@10000000	0	5
+ok	malloc_fail@10000000	5
+start	special@1
+check	special@1	5	0	tests/test_special.c	12	get_next_line(fd)	x	x	-
+fin	special@1	0	5
+ok	special@1	5
+start	special@2
+check	special@2	5	0	tests/test_special.c	12	get_next_line(fd)	x	x	-
+fin	special@2	0	5
+ok	special@2	5
+start	special@3
+check	special@3	5	0	tests/test_special.c	12	get_next_line(fd)	x	x	-
+fin	special@3	0	5
+ok	special@3	5
+start	special@5
+check	special@5	5	0	tests/test_special.c	12	get_next_line(fd)	x	x	-
+fin	special@5	0	5
+ok	special@5	5
+start	special@10
+check	special@10	5	0	tests/test_special.c	12	get_next_line(fd)	x	x	-
+fin	special@10	0	5
+ok	special@10	5
+start	special@42
+check	special@42	5	0	tests/test_special.c	12	get_next_line(fd)	x	x	-
+fin	special@42	0	5
+ok	special@42	5
+start	special@100
+check	special@100	5	0	tests/test_special.c	12	get_next_line(fd)	x	x	-
+fin	special@100	0	5
+ok	special@100	5
+start	special@1000
+check	special@1000	5	0	tests/test_special.c	12	get_next_line(fd)	x	x	-
+fin	special@1000	0	5
+ok	special@1000	5
+start	special@9999
+check	special@9999	5	0	tests/test_special.c	12	get_next_line(fd)	x	x	-
+fin	special@9999	0	5
+ok	special@9999	5
+start	special@10000000
+check	special@10000000	5	0	tests/test_special.c	12	get_next_line(fd)	x	x	-
+fin	special@10000000	0	5
+ok	special@10000000	5
+start	big@1
+check	big@1	5	0	tests/test_big.c	12	get_next_line(fd)	x	x	-
+fin	big@1	0	5
+ok	big@1	5
+start	big@2
+check	big@2	5	0	tests/test_big.c	12	get_next_line(fd)	x	x	-
+fin	big@2	0	5
+ok	big@2	5
+start	big@3
+check	big@3	5	0	tests/test_big.c	12	get_next_line(fd)	x	x	-
+fin	big@3	0	5
+ok	big@3	5
+start	big@5
+check	big@5	5	0	tests/test_big.c	12	get_next_line(fd)	x	x	-
+fin	big@5	0	5
+ok	big@5	5
+start	big@10
+check	big@10	5	0	tests/test_big.c	12	get_next_line(fd)	x	x	-
+fin	big@10	0	5
+ok	big@10	5
+start	big@42
+check	big@42	5	0	tests/test_big.c	12	get_next_line(fd)	x	x	-
+fin	big@42	0	5
+ok	big@42	5
+start	big@100
+check	big@100	5	0	tests/test_big.c	12	get_next_line(fd)	x	x	-
+fin	big@100	0	5
+ok	big@100	5
+start	big@1000
+check	big@1000	5	0	tests/test_big.c	12	get_next_line(fd)	x	x	-
+fin	big@1000	0	5
+ok	big@1000	5
+start	big@9999
+check	big@9999	5	0	tests/test_big.c	12	get_next_line(fd)	x	x	-
+fin	big@9999	0	5
+ok	big@9999	5
+start	big@10000000
+check	big@10000000	5	0	tests/test_big.c	12	get_next_line(fd)	x	x	-
+fin	big@10000000	0	5
+ok	big@10000000	5
+done	87	3	0

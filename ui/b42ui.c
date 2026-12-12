@@ -120,6 +120,7 @@ static int		g_done;
 static int		g_demo;
 static int		g_focus = -1;
 static int		g_sel = -1;
+static int		g_cscroll;			/* decalage de la fenetre de code (PgUp / PgDn, [ ]) */
 static int		g_view = -1;		/* -1 auto (ta fonction au KO), 0 le test, 1 ta fonction */
 static int		g_detail;			/* terminal etroit : le debugger a la place de la grille */
 static int		g_pause;
@@ -1944,6 +1945,17 @@ static int	code_target(Fn *f, char *path, int *lo, int *hi, int *mark)
 		}
 	}
 	*lo = *mark ? *mark - 7 : 1;
+	if (!*mark && f->ncov)
+	{
+		int	k;
+		int	first;
+
+		first = f->covl[0];
+		k = 0;
+		while (k < f->ncov && f->covc[k] != 0)
+			k++;
+		*lo = (k < f->ncov ? f->covl[k] : first) - 3;
+	}
 	if (*lo < 1)
 		*lo = 1;
 	*hi = *lo + 80;
@@ -1991,6 +2003,9 @@ static void	draw_code(PN *p, Fn *f, int view)
 			if (from + span - 1 > hi)
 				from = hi - span + 1;
 		}
+		if (src && from + span - 1 > src->n)
+			from = src->n - span + 1;
+		from += g_cscroll;
 		if (src && from + span - 1 > src->n)
 			from = src->n - span + 1;
 		if (from < 1)
@@ -2439,12 +2454,20 @@ static void	key(int k)
 	if (!g_nfn && k != 'q')
 		return ;
 	if (k == 'u' || k == 'd' || k == 'l' || k == 'r')
+	{
+		g_cscroll = 0;
 		move_sel(k);
+	}
+	else if (k == 'P')
+		g_cscroll -= 6;
+	else if (k == 'N')
+		g_cscroll += 6;
 	else if (k == 27)
 	{
 		g_sel = -1;
 		g_view = -1;
 		g_detail = 0;
+		g_cscroll = 0;
 	}
 	else if (k == 'c' || k == 9)
 		g_view = (g_view == 1) ? 0 : 1;
@@ -2476,13 +2499,23 @@ static int	read_keys(void)
 	i = 0;
 	while (i < n)
 	{
+		if (b[i] == 27 && i + 3 < n && b[i + 1] == '[' && (b[i + 2] == '5' || b[i + 2] == '6') && b[i + 3] == '~')
+		{
+			key(b[i + 2] == '5' ? 'P' : 'N');
+			i += 4;
+			continue ;
+		}
 		if (b[i] == 27 && i + 2 < n && b[i + 1] == '[')
 		{
 			key(b[i + 2] == 'A' ? 'u' : b[i + 2] == 'B' ? 'd' : b[i + 2] == 'C' ? 'r' : b[i + 2] == 'D' ? 'l' : 0);
 			i += 3;
 			continue ;
 		}
-		if (b[i] == 'k')
+		if (b[i] == '[')
+			key('P');
+		else if (b[i] == ']')
+			key('N');
+		else if (b[i] == 'k')
 			key('u');
 		else if (b[i] == 'j')
 			key('d');
@@ -2547,6 +2580,8 @@ int	main(int argc, char **argv)
 			sel_name = argv[++i];
 		else if (!strcmp(argv[i], "--view") && i + 1 < argc)
 			g_view = atoi(argv[++i]);
+		else if (!strcmp(argv[i], "--scroll") && i + 1 < argc)
+			g_cscroll = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--snapshot") && i + 1 < argc)
 			snap = atof(argv[++i]);
 		else if (!strcmp(argv[i], "--size") && i + 1 < argc)

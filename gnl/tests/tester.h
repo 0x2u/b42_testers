@@ -234,6 +234,30 @@ static void	ev_inject(const char *kind, int k)
 	ev_write(g_ev_path, buf, (size_t)len, O_APPEND);
 }
 
+# ifdef B42_COV_BUILD
+/* build de couverture (run_tests.sh, B42_EVENTS defini) : libgcov ; compteurs remis a zero apres chaque verification reussie,
+** ecrits a la 1re qui rate */
+void				__gcov_reset(void);
+void				__gcov_dump(void);
+static int			g_cov;
+# endif
+
+static void	cov_check(int ok)
+{
+# ifdef B42_COV_BUILD
+	if (!g_cov)
+		return ;
+	if (!ok)
+	{
+		__gcov_dump();
+		_exit(0);
+	}
+	__gcov_reset();
+# else
+	(void)ok;
+# endif
+}
+
 /* nombre d'erreurs detaillees par test : 3 par defaut, B42_MAX_SHOWN=n pour changer (run_tests.sh -v : 8) */
 __attribute__((constructor))
 static void	tester_init(void)
@@ -244,6 +268,9 @@ static void	tester_init(void)
 
 	if (v != NULL && atoi(v) > 0)
 		g_max_shown = atoi(v);
+# ifdef B42_COV_BUILD
+	g_cov = (getenv("B42_COV") != NULL && getenv("B42_COV")[0]);
+# endif
 	if (p != NULL && p[0] && u != NULL && u[0])
 	{
 		g_ev_path = p;
@@ -353,6 +380,7 @@ static void	check_bool(int ok, const char *expr, const char *file, int line)
 {
 	g_checks++;
 	ev_bool(ok, expr, file, line);
+	cov_check(ok);
 	if (!ok)
 		start_ko(file, line, expr);
 	g_info[0] = '\0';
@@ -363,6 +391,7 @@ static void	check_int(long long got, long long want, const char *expr,
 {
 	g_checks++;
 	ev_int(got, want, expr, file, line);
+	cov_check(got == want);
 	if (got != want && start_ko(file, line, expr))
 		fprintf(stderr, "       obtenu   : %lld\n       attendu  : %lld\n",
 			got, want);
@@ -383,6 +412,7 @@ static int	check_line(char *got, const char *want, size_t n,
 	else
 		ok = (got != NULL && glen == n && memcmp(got, want, n) == 0);
 	ev_line(got, glen, want, n, ok, expr, file, line);
+	cov_check(ok);
 	if (!ok && start_ko(file, line, expr))
 	{
 		fprintf(stderr, "       obtenu   : ");

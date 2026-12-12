@@ -368,19 +368,29 @@ mkdir -p "$BUILD/obj" "$BUILD/err"
 # evenements pour b42ui (ui/PROTOCOL.md) : sans B42_EVENTS, ev ne fait rien. Partage avec test_one.sh.
 cat >"$BUILD/ev.sh" <<'EOF'
 TAB="$(printf '\t')"
-evc() { printf '%s' "$1" | tr '\t\r\n' '   ' | LC_ALL=C cut -b1-160; }
+evc() { printf '%s' "$1" | tr '\t\r\n' '   ' | LC_ALL=C cut -b1-"${2:-160}"; }
 ev() {
 	[ -n "${B42_EVENTS:-}" ] || return 0
+	_e="$1"
 	_l="$1"
 	shift
-	for _f in "$@"; do _l="$_l$TAB$(evc "$_f")"; done
+	_n=0
+	for _f in "$@"; do
+		_n=$((_n + 1))
+		_m=160
+		[ "$_e" = cov ] && [ "$_n" = 3 ] && _m=900
+		_l="$_l$TAB$(evc "$_f" "$_m")"
+	done
 	printf '%s\n' "$_l" >>"$B42_EVENTS"
 }
 label() { case "$1" in percent) echo "%%" ;; hexlow) echo "%x" ;; hexup) echo "%X" ;; mix | malloc | big | ub) echo "$1" ;; *) echo "%$1" ;; esac; }
 EOF
 . "$BUILD/ev.sh"
+if [ -n "${B42_EVENTS:-}" ] && ! ( : >"$B42_EVENTS" ) 2>/dev/null; then
+	echo "B42_EVENTS : impossible d'ecrire $B42_EVENTS, pas d'evenements" >&2
+	unset B42_EVENTS
+fi
 if [ -n "${B42_EVENTS:-}" ]; then
-	: >"$B42_EVENTS"
 	shown="$PRINTF"
 	case "$PRINTF" in "$HOME"/*) shown="~${PRINTF#"$HOME"}" ;; esac
 	ev hello printf "$shown" "${KINDS:--}" "$PRINTF" "$HERE"
@@ -605,6 +615,88 @@ failed=0
 skipped=0
 ko_list=""
 detailed=0
+
+# couverture de l'appel fautif d'un test a valeur fausse : tester.h, compile avec -DB42_COV_BUILD, remet les compteurs de gcov
+# a zero avant chaque appel teste et les ecrit a la 1re verification qui rate (B42_COV=1). Tes .c sont recompiles avec
+# --coverage dans build/cov/<unite>/. Seulement avec gcc/clang + gcov, au plus COV_MAX unites, jamais de sortie ni d'effet sur
+# le resultat.
+COV_MAX=6
+cov_n=0
+COV_GCOV=""
+COV_CHECKED=""
+cov_try() {
+	rm -f "$BUILD/cov/probe/p.c.gcov"
+	(cd "$BUILD/cov/probe" && run_timeout 10 $1 -o . p.c) >/dev/null 2>&1 && [ -f "$BUILD/cov/probe/p.c.gcov" ] && COV_GCOV="$1"
+}
+cov_probe() {
+	COV_CHECKED=1
+	mkdir -p "$BUILD/cov/probe" || return 0
+	printf 'int main(void)\n{\n\treturn (0);\n}\n' >"$BUILD/cov/probe/p.c"
+	cc $SAN --coverage "$BUILD/cov/probe/p.c" -o "$BUILD/cov/probe/p" >/dev/null 2>&1 || return 0
+	run_timeout 5 "$BUILD/cov/probe/p" >/dev/null 2>&1 || return 0
+	case "$(cc --version 2>&1)" in
+	*clang*) cov_try "llvm-cov gcov" || cov_try "xcrun llvm-cov gcov" || cov_try gcov ;;
+	*) cov_try gcov ;;
+	esac
+	return 0
+}
+# cov_run <nom> <label> <test.c> : ecrit l'evenement cov (un seul fichier : celui ou l'appel fautif a execute le plus de lignes)
+cov_run() {
+	[ -n "$COV_CHECKED" ] || cov_probe
+	[ -n "$COV_GCOV" ] || return 0
+	[ "$cov_n" -lt "$COV_MAX" ] || return 0
+	cov_n=$((cov_n + 1))
+	cvd="$BUILD/cov/$1"
+	rm -rf "$cvd"
+	mkdir -p "$cvd/obj" "$cvd/g" || return 0
+	find "$PRINTF" -name '*.c' -not -path '*/.git/*' -not -path "$HERE/*" | while read -r src; do
+		grep -qE '^[a-z ]*int[[:space:]]+main[[:space:]]*\(' "$src" || printf '%s\n' "$src"
+	done >"$cvd/srcs.txt"
+	while read -r src; do
+		rel="${src#"$PRINTF"/}"
+		b="$(printf "%s" "${rel%.c}" | tr '/' '_')"
+		cc -Wall -Wextra -Werror $SAN $WRAP --coverage $incs -c "$src" -o "$cvd/obj/$b.o" >/dev/null 2>&1 || return 0
+	done <"$cvd/srcs.txt"
+	ar rcs "$cvd/libftprintf.a" "$cvd"/obj/*.o >/dev/null 2>&1 || return 0
+	cc -Wall -Wextra -Wno-unused-function -Wno-format-zero-length -Wno-format-overflow -Wno-format-truncation -Wno-format-security \
+		-Wno-format-nonliteral -Wno-unused-value $SAN $WRAP --coverage -DB42_COV_BUILD $incs -Itests "$3" "$cvd/libftprintf.a" \
+		$WRAPLD -o "$cvd/bin" >/dev/null 2>&1 || return 0
+	(
+		B42_EVENTS=""
+		B42_UNIT="$2"
+		B42_COV=1
+		export B42_EVENTS B42_UNIT B42_COV
+		run_timeout 3 "$cvd/bin" >/dev/null 2>&1
+	)
+	: >"$cvd/best.txt"
+	while read -r src; do
+		rel="${src#"$PRINTF"/}"
+		b="$(printf "%s" "${rel%.c}" | tr '/' '_')"
+		[ -f "$cvd/obj/$b.gcda" ] || continue
+		mkdir -p "$cvd/g/$b"
+		(cd "$cvd/g/$b" && run_timeout 10 $COV_GCOV -o "$PWD/../../obj/$b.o" "$src") >/dev/null 2>&1
+		[ -f "$cvd/g/$b/$(basename "$src").gcov" ] || continue
+		awk -F: -v f="$rel" -v T="$TAB" '
+			{
+				c = $1; gsub(/ /, "", c); ln = $2 + 0
+				if (ln <= 0 || c == "-") next
+				if (c ~ /^#+$/ || c ~ /^=+$/) { c = 0; unc++ }
+				else if (c ~ /^[0-9]+\*?$/) { sub(/\*/, "", c); if (c + 0 > 0) ex++ }
+				else next
+				p = ln "=" c
+				if (length(spec) + length(p) + 1 > 900) next
+				spec = spec (spec == "" ? "" : ",") p
+			}
+			END { print ex + 0 T unc + 0 T f T spec }' "$cvd/g/$b/$(basename "$src").gcov" >>"$cvd/best.txt"
+	done <"$cvd/srcs.txt"
+	best="$(sort -t "$TAB" -k1,1nr -k2,2nr "$cvd/best.txt" | head -n 1)"
+	[ -n "$best" ] || return 0
+	IFS="$TAB" read -r cv_ex cv_unc cv_file cv_spec <<EOF
+$best
+EOF
+	[ "$cv_ex" -gt 0 ] 2>/dev/null && [ -n "$cv_spec" ] && ev cov "$2" "$cv_file" "$cv_spec"
+	return 0
+}
 
 # san_parse <stderr du test> : une ligne (tab) ty rw sz wh ufile uline aline tline octets blocs texte, "-"/0 si inconnu
 san_parse() {
@@ -859,6 +951,7 @@ for name in $wanted; do
 	ko_list="$ko_list $name"
 	printf "${RED}[ KO ]${RESET} %-8s %s\n" "$lab" "$head"
 	ev_fail "$name" "$lab" "$test_c" "$code"
+	[ "$code" = 1 ] && [ -n "${B42_EVENTS:-}" ] && cov_run "$name" "$lab" "$test_c"
 	detailed=$((detailed + 1))
 	if [ "$detailed" -le "$MAX_DETAIL" ]; then
 		printf "        ${DIM}%s${RESET}\n" "$(describe "$test_c" | head -n 1)"

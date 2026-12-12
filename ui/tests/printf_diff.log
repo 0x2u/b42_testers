@@ -1,0 +1,65 @@
+hello	printf	~/ft_printf	address,undefined	/nonexistent/project/42/printf	/nonexistent/project/42/b42_testers/printf
+layout	grid
+group	conversions
+fn	c
+fn	s
+fn	p
+fn	d
+fn	i
+fn	u
+fn	x
+fn	X
+fn	percent
+fn	mix
+fn	malloc
+fn	big
+pre	ok	Makefile et depot : regles, libftprintf.a, README
+start	c
+check	c	3	0	tests/test_c.c	20	ft_printf("%c", 42)	42	42	ret = 2
+fin	c	0	40
+ok	c	40
+start	s
+check	s	3	0	tests/test_s.c	20	ft_printf("%s", 42)	42	42	ret = 2
+fin	s	0	40
+ok	s	40
+start	p
+check	p	3	0	tests/test_p.c	20	ft_printf("%p", 42)	42	42	ret = 2
+fin	p	0	40
+ok	p	40
+start	d
+check	d	3	0	tests/test_d.c	20	ft_printf("%d", 42)	42	42	ret = 2
+fin	d	0	40
+ok	d	40
+start	i
+check	i	3	0	tests/test_i.c	20	ft_printf("%i", 42)	42	42	ret = 2
+fin	i	0	40
+ok	i	40
+start	u
+check	u	3	0	tests/test_u.c	20	ft_printf("%u", 42)	42	42	ret = 2
+fin	u	0	40
+ok	u	40
+start	X
+check	X	3	0	tests/test_X.c	20	ft_printf("%X", 42)	42	42	ret = 2
+fin	X	0	40
+ok	X	40
+start	percent
+check	percent	3	0	tests/test_percent.c	20	ft_printf("%percent", 42)	42	42	ret = 2
+fin	percent	0	40
+ok	percent	40
+start	mix
+check	mix	3	0	tests/test_mix.c	20	ft_printf("%mix", 42)	42	42	ret = 2
+fin	mix	0	40
+ok	mix	40
+start	malloc
+check	malloc	3	0	tests/test_malloc.c	20	ft_printf("%malloc", 42)	42	42	ret = 2
+fin	malloc	0	40
+ok	malloc	40
+start	big
+check	big	3	0	tests/test_big.c	20	ft_printf("%big", 42)	42	42	ret = 2
+fin	big	0	40
+ok	big	40
+start	x
+check	x	7	0	tests/test_hexlow.c	33	ft_printf("%x", -42)	ffffffd6	ffffffd6	ret = 8
+fin	x	1	7
+ko	x	tests/test_hexlow.c	34	ft_printf("%x", 2147483648)	ffffffff80000000	80000000	value	-	0	0	-
+done	11	1	0

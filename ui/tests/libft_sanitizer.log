@@ -1,0 +1,279 @@
+hello	libft	/nonexistent/libft	address,undefined	/nonexistent/libft	/nonexistent/project/42/b42_testers/libft
+group	libc
+fn	isalpha
+fn	isdigit
+fn	isalnum
+fn	isascii
+fn	isprint
+fn	strlen
+fn	memset
+fn	bzero
+fn	memcpy
+fn	memmove
+fn	strlcpy
+fn	strlcat
+fn	toupper
+fn	tolower
+fn	strchr
+fn	strrchr
+fn	strncmp
+fn	memchr
+fn	memcmp
+fn	strnstr
+fn	atoi
+fn	calloc
+fn	strdup
+group	additionnelles
+fn	substr
+fn	strjoin
+fn	strtrim
+fn	split
+fn	itoa
+fn	strmapi
+fn	striteri
+fn	putchar_fd
+fn	putstr_fd
+fn	putendl_fd
+fn	putnbr_fd
+group	listes
+fn	lstnew
+fn	lstadd_front
+fn	lstsize
+fn	lstlast
+fn	lstadd_back
+fn	lstdelone
+fn	lstclear
+fn	lstiter
+fn	lstmap
+layout	grid
+phase	fichiers et libft.h
+pre	ok	fichiers et libft.h : noms, casse, compilation, garde d'inclusion
+phase	compilation de ta libft
+phase	tests
+start	isalpha
+start	isalnum
+start	isdigit
+start	isascii
+start	strlen
+start	isprint
+start	memset
+start	bzero
+start	memcpy
+check	isalpha	1	0	tests/test_ft_isalpha.c	12	ft_isalpha(c)	0	0	c = -1
+check	isalpha	257	0	tests/test_ft_isalpha.c	12	ft_isalpha(c)	0	0	c = 255
+check	isdigit	1	0	tests/test_ft_isdigit.c	12	ft_isdigit(c)	0	0	c = -1
+check	isdigit	257	0	tests/test_ft_isdigit.c	12	ft_isdigit(c)	0	0	c = 255
+check	isalnum	1	0	tests/test_ft_isalnum.c	12	ft_isalnum(c)	0	0	c = -1
+check	isalnum	257	0	tests/test_ft_isalnum.c	12	ft_isalnum(c)	0	0	c = 255
+check	isascii	1	0	tests/test_ft_isascii.c	12	ft_isascii(c)	0	0	c = -1
+check	isascii	257	0	tests/test_ft_isascii.c	12	ft_isascii(c)	0	0	c = 255
+check	isprint	1	0	tests/test_ft_isprint.c	12	ft_isprint(c)	0	0	c = -1
+check	isprint	257	0	tests/test_ft_isprint.c	12	ft_isprint(c)	0	0	c = 255
+check	strlen	1	0	tests/test_ft_strlen.c	9	ft_strlen(\"\")	0	0	-
+check	strlen	10	0	tests/test_ft_strlen.c	23	ft_strlen(embedded)	3	3	-
+check	memset	1	0	tests/test_ft_memset.c	27	ft_memset(mine + off, values[v], n)	0x7bbfe37f0080	0x7bbfe37f0080	c = 0, decalage = 0, n = 0
+check	bzero	1	0	tests/test_ft_bzero.c	24	mine	UUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUU	UUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUU	decalage = 0, n = 0
+check	bzero	477	0	tests/test_ft_bzero.c	24	mine	UUUUUUUU\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00	UUUUUUUU\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00	decalage = 8, n = 48
+check	memset	9540	0	tests/test_ft_memset.c	30	mine	UUUUUUUU\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f	UUUUUUUU\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f	c = -129, decalage = 8, n = 48
+start	strlcpy
+start	memmove
+start	strlcat
+check	memcpy	1	0	tests/test_ft_memcpy.c	33	ft_memcpy(mine + off, src, n)	0x7bcd5cff0080	0x7bcd5cff0080	decalage = 0, n = 0
+check	memcpy	955	0	tests/test_ft_memcpy.c	46	big_dst	zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz	zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz	-
+check	memmove	1	0	tests/test_ft_memmove.c	40	ft_memmove(mine + dst, mine + src, n)	0x7bee27af0020	0x7bee27af0020	src = +0, dest = +0, n = 0
+check	memmove	8705	0	tests/test_ft_memmove.c	58	big	bbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa	bbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa	-
+check	strlcpy	1	0	tests/test_ft_strlcpy.c	23	ft_strlcpy(mine, srcs[i], size)	0	0	src = \"\", size = 0
+check	strlcpy	248	0	tests/test_ft_strlcpy.c	26	mine	hello world, how are you\x00UUUUUUUUUUUUUUU	hello world, how are you\x00UUUUUUUUUUUUUUU	src = \"hello world, how are you\", size = 30
+fin	isalpha	0	257
+check	strlcat	1	0	tests/test_ft_strlcat.c	31	ft_strlcat(mine, srcs[s], size)	0	0	dest = \"\", src = \"\", size = 0
+check	strlcat	744	0	tests/test_ft_strlcat.c	35	mine	0123456789hello world, how ar\x00UUUUUUUUUU	0123456789hello world, how ar\x00UUUUUUUUUU	dest = \"0123456789\", src = \"hello world, how are you\", size = 30
+fin	isdigit	0	257
+fin	isprint	0	257
+fin	isascii	0	257
+fin	bzero	0	477
+fin	isalnum	0	257
+fin	strlen	0	10
+fin	memset	0	9540
+fin	memcpy	0	955
+fin	memmove	0	8705
+fin	strlcpy	0	248
+fin	strlcat	0	744
+start	toupper
+start	tolower
+start	strchr
+start	strrchr
+start	strncmp
+start	memchr
+check	toupper	1	0	tests/test_ft_toupper.c	12	ft_toupper(c)	-1	-1	c = -1
+check	toupper	257	0	tests/test_ft_toupper.c	12	ft_toupper(c)	255	255	c = 255
+check	tolower	1	0	tests/test_ft_tolower.c	12	ft_tolower(c)	-1	-1	c = -1
+check	tolower	257	0	tests/test_ft_tolower.c	12	ft_tolower(c)	255	255	c = 255
+check	strchr	1	0	tests/test_ft_strchr.c	17	ft_strchr(strs[i], c)	NULL	NULL	s = \"\", c = -2
+check	strchr	1515	0	tests/test_ft_strchr.c	17	ft_strchr(strs[i], c)	NULL	NULL	s = \"\xff\xfe abc\", c = 300
+check	strrchr	1	0	tests/test_ft_strrchr.c	17	ft_strrchr(strs[i], c)	NULL	NULL	s = \"\", c = -2
+check	strrchr	1515	0	tests/test_ft_strrchr.c	17	ft_strrchr(strs[i], c)	NULL	NULL	s = \"\xff\xfe abc\", c = 300
+check	strncmp	1	0	tests/test_ft_strncmp.c	20	ft_strncmp(a[i], b[i], n)	0	0	s1 = \"\", s2 = \"\", n = 0
+check	strncmp	224	0	tests/test_ft_strncmp.c	24	ft_strncmp(a[i], b[i], 1000)	3	> 0	s1 = \"hello world\", s2 = \"hello there\", n = 1000
+check	memchr	1	0	tests/test_ft_memchr.c	17	ft_memchr(data, c, n)	NULL	NULL	c = -2, n = 0
+start	memcmp
+start	strnstr
+start	atoi
+start	strdup
+start	calloc
+start	substr
+check	memchr	2727	0	tests/test_ft_memchr.c	17	ft_memchr(data, c, n)	NULL	NULL	c = 300, n = 8
+check	memcmp	1	0	tests/test_ft_memcmp.c	17	ft_memcmp(a, b, n)	0	0	n = 0 (a/b)
+check	memcmp	30	0	tests/test_ft_memcmp.c	26	ft_memcmp(\"\", \"a\", 0)	0	0	-
+check	strnstr	1	0	tests/test_ft_strnstr.c	26	ft_strnstr(big[b], little[l], len)	0x562daa728680	0x562daa728680	big = \"\", little = \"\", len = 0
+check	strnstr	829	0	tests/test_ft_strnstr.c	40	ft_strnstr(buf, \"lo\", 4)	NULL	NULL	-
+check	atoi	1	0	tests/test_ft_atoi.c	17	ft_atoi(cases[i])	0	0	s = \"0\"
+check	atoi	31	0	tests/test_ft_atoi.c	17	ft_atoi(cases[i])	1	1	s = \"1\"
+check	calloc	1	0	tests/test_ft_calloc.c	19	p	\x00	\x00	nmemb = 1, size = 1
+inject	calloc	malloc	1	0
+check	calloc	13	0	tests/test_ft_calloc.c	45	ft_calloc(5, 4) doit renvoyer NULL	NULL	NULL	le malloc numero 1 echoue
+check	strdup	1	0	tests/test_ft_strdup.c	16	copy != cases[i]	vrai	vrai	-
+inject	strdup	malloc	1	0
+check	strdup	13	0	tests/test_ft_strdup.c	24	ft_strdup(\"hello\") doit renvoyer NULL	NULL	NULL	le malloc numero 1 echoue
+fin	toupper	0	257
+check	substr	1	0	tests/test_ft_substr.c	8	ft_substr(\"hello world\", 6, 5)	world	world	-
+inject	substr	malloc	1	0
+check	substr	23	0	tests/test_ft_substr.c	37	ft_substr(\"hello world\", 50, 5) doit renvoyer NULL	NULL	NULL	le malloc numero 1 echoue
+fin	strchr	0	1515
+fin	tolower	0	257
+fin	memchr	0	2727
+fin	strrchr	0	1515
+fin	strncmp	0	224
+fin	atoi	0	31
+fin	strnstr	0	829
+fin	calloc	0	13
+fin	strdup	0	13
+fin	memcmp	0	30
+fin	substr	0	23
+start	strjoin
+start	strtrim
+start	split
+start	itoa
+start	striteri
+start	strmapi
+start	putchar_fd
+start	putendl_fd
+start	putstr_fd
+check	strtrim	1	0	tests/test_ft_strtrim.c	6	ft_strtrim(\"  abc  \", \" \")	abc	abc	-
+inject	strtrim	malloc	1	0
+check	strtrim	25	0	tests/test_ft_strtrim.c	37	ft_strtrim(\"   \", \" \") doit renvoyer NULL	NULL	NULL	le malloc numero 1 echoue
+check	split	1	0	tests/test_ft_split.c	11	ft_split(\"hello world\", ' ')	\"hello\", \"world\", NULL	\"hello\", \"world\", NULL	-
+inject	split	malloc	1	0
+check	split	28	0	tests/test_ft_split.c	64	ft_split(\"\", ' ') doit renvoyer NULL	NULL	NULL	le malloc numero 1 echoue
+check	itoa	1	0	tests/test_ft_itoa.c	10	ft_itoa(0)	0	0	-
+inject	itoa	malloc	1	0
+check	itoa	2070	0	tests/test_ft_itoa.c	50	ft_itoa(-2147483648) doit renvoyer NULL	NULL	NULL	le malloc numero 1 echoue
+check	strmapi	1	0	tests/test_ft_strmapi.c	34	ft_strmapi(\"abc\", add_index)	ace	ace	-
+inject	strmapi	malloc	1	0
+check	strmapi	9	0	tests/test_ft_strmapi.c	55	ft_strmapi(\"hello\", add_index) doit renvoyer NULL	NULL	NULL	le malloc numero 1 echoue
+check	striteri	1	0	tests/test_ft_striteri.c	35	a	ace	ace	-
+check	striteri	6	0	tests/test_ft_striteri.c	51	g_order_ok	vrai	vrai	-
+check	putchar_fd	1	0	tests/test_ft_putchar_fd.c	6	ft_putchar_fd('a', fd)	a	a	-
+check	putchar_fd	7	0	tests/test_ft_putchar_fd.c	12	ft_putchar_fd((char)0x80, fd)	\x80	\x80	-
+start	lstnew
+start	putnbr_fd
+start	lstadd_front
+check	putstr_fd	1	0	tests/test_ft_putstr_fd.c	8	ft_putstr_fd(\"hello\", fd)	hello	hello	-
+check	putendl_fd	1	0	tests/test_ft_putendl_fd.c	9	ft_putendl_fd(\"hello\", fd)	hello\n	hello\n	-
+check	putstr_fd	9	0	tests/test_ft_putstr_fd.c	19	ft_putstr_fd(big, fd)	xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	-
+check	putnbr_fd	1	0	tests/test_ft_putnbr_fd.c	10	ft_putnbr_fd(0, fd)	0	0	-
+check	putendl_fd	7	0	tests/test_ft_putendl_fd.c	21	ft_putendl_fd(big, fd)	xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	-
+check	lstnew	1	0	tests/test_ft_lstnew.c	12	a != NULL	vrai	vrai	-
+inject	lstnew	malloc	1	0
+check	lstnew	11	0	tests/test_ft_lstnew.c	28	ft_lstnew(\"hello\") doit renvoyer NULL	NULL	NULL	le malloc numero 1 echoue
+check	putnbr_fd	449	0	tests/test_ft_putnbr_fd.c	24	ft_putnbr_fd(n, fd)	-561	-561	n = -561
+fin	putchar_fd	0	7
+check	lstadd_front	1	0	tests/test_ft_lstadd_front.c	17	lst	0x7b31b5de0010	0x7b31b5de0010	-
+check	lstadd_front	9	0	tests/test_ft_lstadd_front.c	28	lst->content	c	c	-
+fin	strjoin	42	0
+fin	strtrim	0	25
+fin	itoa	0	2070
+fin	split	0	28
+fin	strmapi	0	9
+fin	striteri	0	6
+fin	putstr_fd	0	9
+fin	putendl_fd	0	7
+fin	lstnew	0	11
+fin	lstadd_front	0	9
+check	putnbr_fd	1588	0	tests/test_ft_putnbr_fd.c	24	ft_putnbr_fd(n, fd)	578	578	n = 578
+check	putnbr_fd	2064	0	tests/test_ft_putnbr_fd.c	38	ft_putnbr_fd(-n, fd)	-1000000001	-1000000001	n = -1000000001
+start	lstsize
+start	lstlast
+start	lstadd_back
+fin	putnbr_fd	0	2064
+check	lstsize	1	0	tests/test_ft_lstsize.c	9	ft_lstsize(NULL)	0	0	-
+check	lstsize	9	0	tests/test_ft_lstsize.c	19	ft_lstsize(lst)	1000	1000	1000 noeuds
+check	lstlast	1	0	tests/test_ft_lstlast.c	10	ft_lstlast(NULL)	NULL	NULL	-
+check	lstlast	6	0	tests/test_ft_lstlast.c	18	ft_lstlast(c)	0x7b5fddfe0010	0x7b5fddfe0010	-
+check	lstadd_back	1	0	tests/test_ft_lstadd_back.c	17	lst	0x7c011e1e0010	0x7c011e1e0010	-
+check	lstadd_back	9	0	tests/test_ft_lstadd_back.c	28	c->next	NULL	NULL	-
+start	lstdelone
+start	lstclear
+start	lstiter
+start	lstmap
+check	lstdelone	1	0	tests/test_ft_lstdelone.c	25	g_del_calls	1	1	-
+check	lstdelone	6	0	tests/test_ft_lstdelone.c	36	next->next	NULL	NULL	-
+check	lstclear	1	0	tests/test_ft_lstclear.c	61	lst	NULL	NULL	-
+check	lstclear	11	0	tests/test_ft_lstclear.c	81	each_deleted_once(contents, MAX)	vrai	vrai	-
+check	lstiter	1	0	tests/test_ft_lstiter.c	29	v[0]	11	11	-
+check	lstiter	10	0	tests/test_ft_lstiter.c	46	g_calls	0	0	-
+fin	lstsize	0	9
+check	lstmap	1	0	tests/test_ft_lstmap.c	46	res != NULL	vrai	vrai	-
+inject	lstmap	malloc	1	0
+check	lstmap	20	0	tests/test_ft_lstmap.c	74	ft_lstmap(lst, upper_copy, free) doit renvoyer NULL	NULL	NULL	le malloc numero 4 echoue
+fin	lstlast	0	6
+fin	lstadd_back	0	9
+fin	lstdelone	0	6
+fin	lstiter	0	10
+fin	lstmap	0	20
+fin	lstclear	0	11
+phase	Makefile et depot
+pre	ok	Makefile et depot : regles, pas de relink, cc -Wall -Wextra -Werror, ar, pas de globale, README
+ok	isalpha	257
+ok	isdigit	257
+ok	isalnum	257
+ok	isascii	257
+ok	isprint	257
+ok	strlen	10
+ok	memset	9540
+ok	bzero	477
+ok	memcpy	955
+ok	memmove	8705
+ok	strlcpy	248
+ok	strlcat	744
+ok	toupper	257
+ok	tolower	257
+ok	strchr	1515
+ok	strrchr	1515
+ok	strncmp	224
+ok	memchr	2727
+ok	memcmp	30
+ok	strnstr	829
+ok	atoi	31
+ok	calloc	13
+ok	strdup	13
+ok	substr	23
+ko	strjoin	tests/test_ft_strjoin.c	10	CHECK_STR_FREE(ft_strjoin("hello", " world"), "hello world");	-	-	sanitizer	ft_strlcpy.c	32	29	AddressSanitizer : heap-buffer-overflow|ecriture de 1 octet apres la fin du bloc
+ok	strtrim	25
+ok	split	28
+ok	itoa	2070
+ok	strmapi	9
+ok	striteri	6
+ok	putchar_fd	7
+ok	putstr_fd	9
+ok	putendl_fd	7
+ok	putnbr_fd	2064
+ok	lstnew	11
+ok	lstadd_front	9
+ok	lstsize	9
+ok	lstlast	6
+ok	lstadd_back	9
+ok	lstdelone	6
+ok	lstclear	11
+ok	lstiter	10
+ok	lstmap	20
+done	42	1	0

@@ -329,6 +329,73 @@ san_parse() {
 	}' "$1"
 }
 
+# couverture de l'appel fautif d'un test a valeur fausse : tester.h, compile avec -DB42_COV_BUILD, remet les compteurs de gcov a
+# zero apres chaque verification reussie et les ecrit a la 1re qui rate (B42_COV=1). Ton get_next_line.c est recompile ici avec
+# --coverage pour ce BUFFER_SIZE. Seulement avec gcc/clang + gcov, un test a la fois, au plus COV_MAX tests, jamais de sortie
+# ni d'effet sur le resultat.
+COV_MAX=6
+cov_n=0
+COV_GCOV=""
+COV_CHECKED=""
+COV_TESTS=" "
+cov_try() {
+	rm -f "$BUILD/cov/probe/p.c.gcov"
+	(cd "$BUILD/cov/probe" && run_timeout 10 $1 -o . p.c) >/dev/null 2>&1 && [ -f "$BUILD/cov/probe/p.c.gcov" ] && COV_GCOV="$1"
+}
+cov_probe() {
+	COV_CHECKED=1
+	mkdir -p "$BUILD/cov/probe" || return 0
+	printf 'int main(void)\n{\n\treturn (0);\n}\n' >"$BUILD/cov/probe/p.c"
+	cc $SAN --coverage "$BUILD/cov/probe/p.c" -o "$BUILD/cov/probe/p" >/dev/null 2>&1 || return 0
+	run_timeout 5 "$BUILD/cov/probe/p" >/dev/null 2>&1 || return 0
+	case "$(cc --version 2>&1)" in
+	*clang*) cov_try "llvm-cov gcov" || cov_try "xcrun llvm-cov gcov" || cov_try gcov ;;
+	*) cov_try gcov ;;
+	esac
+	return 0
+}
+# cov_run <test> <bs> : ecrit l'evenement cov de get_next_line.c pour l'unite test@bs (un seul BUFFER_SIZE par test)
+cov_run() {
+	[ -n "$COV_CHECKED" ] || cov_probe
+	[ -n "$COV_GCOV" ] || return 0
+	[ "$cov_n" -lt "$COV_MAX" ] || return 0
+	case "$COV_TESTS" in *" $1 "*) return 0 ;; esac
+	[ -f "$GNL/get_next_line.c" ] || return 0
+	COV_TESTS="$COV_TESTS$1 "
+	cov_n=$((cov_n + 1))
+	cvd="$BUILD/cov/$1@$2"
+	rm -rf "$cvd"
+	mkdir -p "$cvd" || return 0
+	(cd "$cvd" && cc $GNL_FLAGS $SAN $WRAP --coverage -D BUFFER_SIZE="$2" -I"$GNL" -c $SRCS) >/dev/null 2>&1 || return 0
+	cc -Wall -Wextra -Wno-unused-function -Wno-unused-result $SAN $WRAP --coverage -DB42_COV_BUILD -D BUFFER_SIZE="$2" -I"$GNL" -Itests \
+		"$TESTDIR/test_$1.c" "$cvd"/*.o $WRAPLD -o "$cvd/bin" >/dev/null 2>&1 || return 0
+	(
+		B42_EVENTS=""
+		B42_UNIT="$1@$2"
+		B42_COV=1
+		export B42_EVENTS B42_UNIT B42_COV
+		ulimit -s 8192 2>/dev/null
+		run_timeout 3 "$cvd/bin" >/dev/null 2>&1 </dev/null
+	)
+	[ -f "$cvd/get_next_line.gcda" ] || return 0
+	(cd "$cvd" && run_timeout 10 $COV_GCOV -o . "$GNL/get_next_line.c") >/dev/null 2>&1
+	[ -f "$cvd/get_next_line.c.gcov" ] || return 0
+	cvspec="$(awk -F: '
+		{
+			c = $1; gsub(/ /, "", c); ln = $2 + 0
+			if (ln <= 0 || c == "-") next
+			if (c ~ /^#+$/ || c ~ /^=+$/) c = 0
+			else if (c ~ /^[0-9]+\*?$/) sub(/\*/, "", c)
+			else next
+			p = ln "=" c
+			if (length(spec) + length(p) + 1 > 900) next
+			spec = spec (spec == "" ? "" : ",") p
+		}
+		END { print spec }' "$cvd/get_next_line.c.gcov")"
+	[ -n "$cvspec" ] && ev 'cov\t%s@%s\tget_next_line.c\t%s\n' "$1" "$2" "$cvspec"
+	return 0
+}
+
 # ev_final_ko <test> <bs> <code> <titre> <dossier du bs> : evenement ko d'une unite (le dernier evenement fait foi)
 ev_final_ko() {
 	nev_ko=$((nev_ko + 1))
@@ -340,6 +407,7 @@ ev_final_ko() {
 	124) ev_ko_full "$u" timeout - 0 0 "Timeout|get_next_line ne rend pas la main (boucle infinie ? trop lent ?)"; return 0 ;;
 	1)
 		if [ -s "$kof" ]; then cat "$kof" >>"$B42_EVENTS"; else ev_ko_full "$u" value - 0 0 "Verification|$t"; fi
+		[ -s "$kof" ] && cov_run "$1" "$2"
 		return 0
 		;;
 	42)
@@ -414,7 +482,7 @@ else
 fi
 mkdir -p "$BUILD/plain" "$BUILD/err"
 if [ -n "$B42_EVENTS" ]; then
-	{ : >"$B42_EVENTS"; } 2>/dev/null || { B42_EVENTS=""; export B42_EVENTS; }
+	(: >"$B42_EVENTS") 2>/dev/null || { printf "B42_EVENTS : impossible d'ecrire %s, pas d'evenements\n" "$B42_EVENTS" >&2; B42_EVENTS=""; export B42_EVENTS; }
 fi
 if [ -n "$B42_EVENTS" ]; then
 	case "$GNL" in "$HOME"/*) disp="~${GNL#"$HOME"}" ;; *) disp="$GNL" ;; esac

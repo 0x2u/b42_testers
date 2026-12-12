@@ -98,6 +98,29 @@ static int	g_checks;
 static int	g_fails;
 static int	g_max_shown = 3;
 static char	g_info[256];
+/* build de couverture (run_tests.sh, B42_EVENTS defini) : libgcov ; les compteurs sont remis a zero avant chaque appel */
+/* teste (ev_cur) et on s'arrete a la 1re verification KO apres les avoir ecrits : ils ne comptent que l'appel fautif */
+# ifdef B42_COV_BUILD
+void		__gcov_reset(void);
+void		__gcov_dump(void);
+static int	g_cov;
+static void	cov_begin(void)
+{
+	if (g_cov)
+		__gcov_reset();
+}
+static void	cov_stop(int bad)
+{
+	if (g_cov && bad)
+	{
+		__gcov_dump();
+		_exit(0);
+	}
+}
+# else
+#  define cov_begin() (void)0
+#  define cov_stop(bad) (void)(bad)
+# endif
 
 /* nombre d'erreurs detaillees par test : 3 par defaut, B42_MAX_SHOWN=n pour changer (run_tests.sh -v : 8) */
 __attribute__((constructor))
@@ -107,6 +130,10 @@ static void	tester_init(void)
 
 	if (v != NULL && atoi(v) > 0)
 		g_max_shown = atoi(v);
+# ifdef B42_COV_BUILD
+	v = getenv("B42_COV");
+	g_cov = (v != NULL && *v);
+# endif
 }
 
 /* ------------------------------------------------------------------------- */
@@ -263,6 +290,7 @@ static void	ev_cur(const char *file, int line, const char *expr)
 	char	b[520];
 	size_t	n;
 
+	cov_begin();
 	if (g_ev_fd == -2)
 		ev_open();
 	if (g_cur_fd < 0)
@@ -519,6 +547,7 @@ static void	check_printf(int gret, const char *want, int wret,
 	g_checks++;
 	wlen = wret < 0 ? 0 : (size_t)wret;
 	same_out = ((size_t)g_got_len == wlen && memcmp(g_got, want, wlen) == 0);
+	cov_stop(!same_out || gret != wret);
 	if (g_ev_fd != -1)
 	{
 		snprintf(vars, sizeof(vars), "%s%sretour = %d, attendu %d", g_info,
@@ -555,6 +584,7 @@ static void	check_output(const char *want, size_t n, const char *expr,
 
 	g_checks++;
 	bad = ((size_t)g_got_len != n || memcmp(g_got, want, n) != 0);
+	cov_stop(bad);
 	if (g_ev_fd != -1)
 	{
 		ev_check(g_checks, file, line, expr, g_got, (size_t)g_got_len, want,
@@ -576,6 +606,7 @@ static void	check_output(const char *want, size_t n, const char *expr,
 static void	check_bool(int ok, const char *expr, const char *file, int line)
 {
 	g_checks++;
+	cov_stop(!ok);
 	if (g_ev_fd != -1)
 	{
 		ev_check(g_checks, file, line, expr, "", 0, "", 0, g_info[0] ? g_info : "-", !ok);
@@ -594,6 +625,7 @@ static void	check_int(long long got, long long want, const char *expr,
 	char	w[24];
 
 	g_checks++;
+	cov_stop(got != want);
 	if (g_ev_fd != -1)
 	{
 		snprintf(g, sizeof(g), "%lld", got);

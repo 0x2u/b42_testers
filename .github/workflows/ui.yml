@@ -1,0 +1,42 @@
+name: ui
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  ui:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compiler l'afficheur (sans avertissement)
+        run: cc -std=c99 -Wall -Wextra -Werror -O2 -o ui/b42ui ui/b42ui.c
+
+      - name: Syntaxe des scripts des testeurs
+        run: |
+          for f in */run_tests.sh */tests/*.sh; do
+            [ -f "$f" ] && sh -n "$f"
+          done
+
+      - name: Valider les evenements d'exemple
+        run: |
+          for f in ui/tests/*.log; do
+            python3 ui/check_events.py "$f" --quiet
+          done
+
+      - name: Rejouer chaque exemple (grand et petit terminal)
+        run: |
+          for f in ui/tests/*.log; do
+            for size in 120x36 80x24 60x20; do
+              out="$(ui/b42ui --replay "$f" --size "$size")"
+              [ -n "$out" ] || { echo "rien affiche : $f $size"; exit 1; }
+            done
+          done
+          ui/b42ui --replay ui/tests/libft_value.log --size 120x36 --select substr | grep -q "ft_substr"
+          ui/b42ui --replay ui/tests/libft_sanitizer.log --size 120x36 --select strjoin | grep -q "heap-buffer-overflow"
+          ui/b42ui --replay ui/tests/gnl_matrix.log --size 120x36 | grep -q "read_fail"
+          ui/b42ui --replay ui/tests/printf_diff.log --size 120x36 --select x | grep -q "ffffffff80000000"

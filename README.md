@@ -47,9 +47,30 @@ Le code retour est celui du testeur : `b42 && git push` ne pousse que si tout pa
 
 ## Affichage en direct
 
-Dans un terminal, `b42` ouvre un affichage plein écran : la grille des fonctions se remplit pendant les tests, et un panneau « debugger » montre le code du test et, sur un KO, **ta propre fonction avec la ligne fautive**. Touches : `flèches` pour se déplacer, `c` pour ton code, `Esc` pour revenir, `p` pour mettre en pause, `r` pour relancer l'unité choisie, `q` pour quitter. À la fermeture, le rapport classique s'affiche dans ton terminal.
+Dans un terminal, `b42` ouvre un tableau de bord plein écran : la grille des fonctions se remplit pendant les tests, et un panneau « debugger » montre le code du test et, sur un KO, **ta propre fonction** : la ligne fautive pour une erreur mémoire, ou les lignes que l'appel fautif a exécutées (`x3`) et celles qu'il n'a jamais atteintes (`░`) pour une mauvaise valeur. À la fermeture, le rapport classique s'affiche dans ton terminal.
 
-`b42 --plain` (ou `B42_PLAIN=1`) garde la sortie classique ; elle l'est aussi quand la sortie n'est pas un terminal. L'affichage demande un terminal et `cc` : `b42 update` le compile, et sans lui tout reste en mode classique.
+![Démo de l'affichage en direct sur une libft](docs/ui-demo.webp)
+
+<table>
+<tr>
+<td width="33%"><img src="docs/ui-libft.webp" alt="Erreur du sanitizer sur ft_strjoin : la ligne fautive est marquée dans le code de ft_strlcpy"><br><sub><b>libft</b> : une erreur mémoire, avec la ligne de ton code</sub></td>
+<td width="33%"><img src="docs/ui-gnl.webp" alt="Matrice des tests de gnl par BUFFER_SIZE, avec les lignes jamais exécutées dans get_next_line.c"><br><sub><b>gnl</b> : la matrice test × BUFFER_SIZE et les lignes exécutées</sub></td>
+<td width="33%"><img src="docs/ui-printf.webp" alt="Différence entre la sortie obtenue et attendue de ft_printf pour %x"><br><sub><b>printf</b> : la différence entre ta sortie et celle du vrai printf</sub></td>
+</tr>
+</table>
+
+| Touche | Effet |
+|---|---|
+| `←↑↓→` ou `hjkl` | choisir une unité |
+| `c` ou `Tab` | basculer entre le test et ta fonction |
+| `PgUp` `PgDn` (ou `[` `]`) | faire défiler le code |
+| `r` | relancer l'unité choisie |
+| `w` | mode watch : relance quand un `.c`, un `.h` ou le `Makefile` change |
+| `Entrée` | terminal étroit : afficher le debugger à la place de la grille |
+| `Échap` | revenir au suivi automatique |
+| `p` / `q` | pause / quitter |
+
+`b42 --plain` (ou `B42_PLAIN=1`) garde la sortie classique ; elle l'est aussi quand la sortie n'est pas un terminal. L'affichage demande un terminal et `cc` : `b42 update` le compile, et sans lui tout reste en mode classique. Les testeurs le nourrissent par un fichier d'événements (`B42_EVENTS`), décrit dans [ui/PROTOCOL.md](ui/PROTOCOL.md).
 
 ## Les testeurs
 

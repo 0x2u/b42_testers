@@ -25,6 +25,7 @@
 # include <string.h>
 # include <strings.h>
 # include <sys/stat.h>
+# include <time.h>
 # include <unistd.h>
 /* libbsd absente (PC de 42) : run_tests.sh compile tests/bsd_ref.c avec -DB42_NO_BSD, les versions de reference BSD sont alors celles-la */
 # ifdef B42_NO_BSD
@@ -123,9 +124,10 @@ char	*b42_strnstr(const char *big, const char *little, size_t len);
 				release(res_); \
 				break ; \
 			} \
+			ev_inject(k_); \
 			info("le malloc numero %d echoue", k_); \
-			check_bool(res_ == NULL, #call " doit renvoyer NULL", \
-				__FILE__, __LINE__); \
+			check_bool_gw(res_ == NULL, #call " doit renvoyer NULL", \
+				__FILE__, __LINE__, res_ == NULL ? "NULL" : "pas NULL", "NULL"); \
 			release(res_); \
 			k_++; \
 		} \
@@ -140,14 +142,52 @@ static int	g_fails;
 static int	g_max_shown = 3;
 static char	g_info[256];
 
+/* evenements pour b42ui (ui/PROTOCOL.md) : seulement quand run_tests.sh a defini B42_EVENTS et B42_UNIT */
+static int			g_ev_fd = -1;
+static char			g_ev_unit[48];
+static int			g_ev_cut;
+static int			g_ev_pending;
+static size_t		g_ev_len;
+static char			g_ev_line[1000];
+static char			g_val[2][168];
+static int			g_ko_sent;
+static long long	g_ev_t_check = -1;
+static long long	g_ev_t_inject = -1;
+# ifdef B42_COV_BUILD
+/* build de couverture (run_tests.sh, B42_EVENTS defini) : libgcov, et on s'arrete a la 1re verification KO */
+void				__gcov_reset(void);
+void				__gcov_dump(void);
+static int			g_cov;
+# endif
+
 /* nombre d'erreurs detaillees par test : 3 par defaut, B42_MAX_SHOWN=n pour changer (run_tests.sh -v : 8) */
 __attribute__((constructor))
 static void	tester_init(void)
 {
 	const char	*v = getenv("B42_MAX_SHOWN");
+	const char	*file;
+	const char	*unit;
+	size_t		i;
 
 	if (v != NULL && atoi(v) > 0)
 		g_max_shown = atoi(v);
+	file = getenv("B42_EVENTS");
+	unit = getenv("B42_UNIT");
+	if (file != NULL && *file && unit != NULL && *unit)
+	{
+		i = 0;
+		while (*unit && i < sizeof(g_ev_unit) - 1)
+		{
+			if (isalnum((unsigned char)*unit) || strchr("_@.-", *unit))
+				g_ev_unit[i++] = *unit;
+			unit++;
+		}
+		g_ev_fd = open(file, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
+	}
+# ifdef B42_COV_BUILD
+	v = getenv("B42_COV");
+	g_cov = (v != NULL && *v);
+# endif
 }
 
 __attribute__((format(printf, 1, 2)))
@@ -160,12 +200,272 @@ static void	info(const char *fmt, ...)
 	va_end(ap);
 }
 
+/* ------------------------------------------------------------------------- */
+/*  Evenements (ui/PROTOCOL.md) : une ligne = un write() en O_APPEND          */
+/* ------------------------------------------------------------------------- */
+
+/* un octet echappe a la C : \n \t \r \\ \" \xNN ; renvoie la longueur */
+static size_t	ev_char(char *t, unsigned char c)
+{
+	static const char	hex[] = "0123456789abcdef";
+
+	if (c == '\n' || c == '\t' || c == '\r' || c == '\\' || c == '"')
+	{
+		t[0] = '\\';
+		t[1] = (char)c;
+		if (c == '\n')
+			t[1] = 'n';
+		else if (c == '\t')
+			t[1] = 't';
+		else if (c == '\r')
+			t[1] = 'r';
+		return (2);
+	}
+	if (c >= 32 && c < 127)
+	{
+		t[0] = (char)c;
+		return (1);
+	}
+	t[0] = '\\';
+	t[1] = 'x';
+	t[2] = hex[c >> 4];
+	t[3] = hex[c & 15];
+	return (4);
+}
+
+/* ajoute n octets de s (echappes) a dst a partir de pos, sans depasser lim ; g_ev_cut = 1 quand ca ne rentre plus */
+static size_t	ev_esc(char *dst, size_t pos, const char *s, size_t n, size_t lim)
+{
+	char	t[4];
+	size_t	l;
+	size_t	i;
+
+	i = 0;
+	while (i < n && !g_ev_cut)
+	{
+		l = ev_char(t, (unsigned char)s[i++]);
+		if (pos + l > lim)
+			g_ev_cut = 1;
+		else
+		{
+			memcpy(dst + pos, t, l);
+			pos += l;
+		}
+	}
+	return (pos);
+}
+
+/* obtenu (w = 0) ou attendu (w = 1) de la verification en cours */
+static void	ev_set(int w, const char *s, size_t n)
+{
+	g_ev_cut = 0;
+	g_val[w][ev_esc(g_val[w], 0, s, n, 160)] = '\0';
+}
+
+static void	ev_set_str(int w, const char *s)
+{
+	if (s == NULL)
+		ev_set(w, "NULL", 4);
+	else
+		ev_set(w, s, strlen(s));
+}
+
+static void	ev_set_mem(int w, const void *p, size_t n)
+{
+	if (p == NULL)
+		ev_set(w, "NULL", 4);
+	else
+		ev_set(w, p, n);
+}
+
+static void	ev_set_ll(int w, long long v)
+{
+	char	t[32];
+
+	snprintf(t, sizeof(t), "%lld", v);
+	ev_set(w, t, strlen(t));
+}
+
+static void	ev_set_ptr(int w, const void *p)
+{
+	char	t[32];
+
+	if (p == NULL)
+		snprintf(t, sizeof(t), "NULL");
+	else
+		snprintf(t, sizeof(t), "%p", p);
+	ev_set(w, t, strlen(t));
+}
+
+/* un mot d'une liste : "mot" ou NULL */
+static size_t	ev_word(char *dst, size_t pos, const char *s)
+{
+	if (s == NULL)
+		return (ev_esc(dst, pos, "NULL", 4, 160));
+	pos = ev_esc(dst, pos, "\"", 1, 160);
+	pos = ev_esc(dst, pos, s, strlen(s), 160);
+	return (ev_esc(dst, pos, "\"", 1, 160));
+}
+
+/* une liste de mots termine par NULL (ft_split) : "a", "b", NULL */
+static void	ev_set_words(int w, char **t)
+{
+	size_t	pos;
+	size_t	i;
+
+	g_ev_cut = 0;
+	pos = 0;
+	i = 0;
+	while (t != NULL && !g_ev_cut)
+	{
+		pos = ev_word(g_val[w], pos, t[i]);
+		if (t[i++] == NULL)
+			break ;
+		pos = ev_esc(g_val[w], pos, ", ", 2, 160);
+	}
+	if (t == NULL)
+		pos = ev_word(g_val[w], pos, NULL);
+	g_val[w][pos] = '\0';
+}
+
+static void	ev_set_words_va(int w, va_list ap)
+{
+	const char	*s;
+	size_t		pos;
+
+	g_ev_cut = 0;
+	pos = 0;
+	while (!g_ev_cut)
+	{
+		s = va_arg(ap, const char *);
+		pos = ev_word(g_val[w], pos, s);
+		if (s == NULL)
+			break ;
+		pos = ev_esc(g_val[w], pos, ", ", 2, 160);
+	}
+	g_val[w][pos] = '\0';
+}
+
+/* ajoute un champ texte (echappe, 160 octets au plus, "-" si vide) */
+static size_t	ev_field(char *line, size_t pos, const char *s, size_t n)
+{
+	size_t	start;
+
+	line[pos++] = '\t';
+	start = pos;
+	g_ev_cut = 0;
+	pos = ev_esc(line, pos, s, n, pos + 160);
+	if (pos == start)
+		line[pos++] = '-';
+	return (pos);
+}
+
+/* ajoute obtenu / attendu (deja echappes dans g_val) */
+static size_t	ev_raw(char *line, size_t pos, const char *v)
+{
+	line[pos++] = '\t';
+	if (*v == '\0')
+		line[pos++] = '-';
+	while (*v)
+		line[pos++] = *v++;
+	return (pos);
+}
+
+static void	ev_write(char *line, size_t len)
+{
+	line[len++] = '\n';
+	if (write(g_ev_fd, line, len) < 0)
+		g_ev_fd = -1;
+}
+
+static long long	ev_now(void)
+{
+	struct timespec	ts;
+
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return ((long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
+}
+
+/* ko valeur : la 1re verification qui rate (seule, run_tests.sh complete pour les autres causes) */
+static void	ev_ko(const char *file, int line, const char *expr)
+{
+	char	buf[1000];
+	size_t	pos;
+
+	pos = (size_t)snprintf(buf, 64, "ko\t%s", g_ev_unit);
+	pos = ev_field(buf, pos, file, strlen(file));
+	pos += (size_t)snprintf(buf + pos, 16, "\t%d", line);
+	pos = ev_field(buf, pos, expr, strlen(expr));
+	pos = ev_raw(buf, pos, g_val[0]);
+	pos = ev_raw(buf, pos, g_val[1]);
+	memcpy(buf + pos, "\tvalue\t-\t0\t0\t-", 14);
+	ev_write(buf, pos + 14);
+}
+
+/*
+** Evenement check : au plus un par 40 ms (le premier, le dernier et la 1re erreur toujours).
+** La ligne est preparee a chaque verification ; si elle n'est pas ecrite tout de suite elle reste en attente
+** (ecrite par test_end() si c'etait la derniere, ecrasee sinon).
+*/
+static void	ev_check(int ok, const char *file, int line, const char *expr)
+{
+	long long	now;
+	int			first_ko;
+	size_t		pos;
+
+	pos = (size_t)snprintf(g_ev_line, 100, "check\t%s\t%d\t0", g_ev_unit, g_checks);
+	pos = ev_field(g_ev_line, pos, file, strlen(file));
+	pos += (size_t)snprintf(g_ev_line + pos, 16, "\t%d", line);
+	pos = ev_field(g_ev_line, pos, expr, strlen(expr));
+	pos = ev_raw(g_ev_line, pos, g_val[0]);
+	pos = ev_raw(g_ev_line, pos, g_val[1]);
+	g_ev_len = ev_field(g_ev_line, pos, g_info, strlen(g_info));
+	first_ko = (!ok && !g_ko_sent);
+	now = ev_now();
+	if (first_ko || g_ev_t_check < 0 || now - g_ev_t_check >= 40)
+	{
+		ev_write(g_ev_line, g_ev_len);
+		g_ev_pending = 0;
+		g_ev_t_check = now;
+	}
+	else
+		g_ev_pending = 1;
+	if (first_ko)
+	{
+		g_ko_sent = 1;
+		ev_ko(file, line, expr);
+	}
+}
+
+/* CHECK_MALLOC_FAIL : le k-ieme malloc va echouer (au plus un evenement par 40 ms ; le nombre total d'appels est inconnu : 0) */
+static void	ev_inject(int k)
+{
+	char		line[100];
+	long long	now;
+	int			len;
+
+	if (g_ev_fd < 0)
+		return ;
+	now = ev_now();
+	if (g_ev_t_inject >= 0 && now - g_ev_t_inject < 40)
+		return ;
+	g_ev_t_inject = now;
+	len = snprintf(line, sizeof(line), "inject\t%s\tmalloc\t%d\t0\n", g_ev_unit, k);
+	if (write(g_ev_fd, line, (size_t)len) < 0)
+		g_ev_fd = -1;
+}
+
 static int	leak_check(void); /* definie plus bas, avec les wrappers de malloc */
 
 static int	test_end(void)
 {
 	int	leak;
 
+	if (g_ev_fd >= 0 && g_ev_pending)
+	{
+		ev_write(g_ev_line, g_ev_len);
+		g_ev_pending = 0;
+	}
 	if (g_fails > g_max_shown)
 		fprintf(stderr, "  ... et %d autres verifications KO (non detaillees)\n",
 			g_fails - g_max_shown);
@@ -256,39 +556,81 @@ static int	start_ko(const char *file, int line, const char *expr)
 /*  Les check_xxx appeles par les macros                                     */
 /* ------------------------------------------------------------------------- */
 
-static void	check_bool(int ok, const char *expr, const char *file, int line)
+/* une verification de plus : compteur, evenements, couverture ; le contexte `info` est consomme */
+static void	check_end(int ok, const char *file, int line, const char *expr)
 {
 	g_checks++;
+	if (g_ev_fd >= 0)
+		ev_check(ok, file, line, expr);
+# ifdef B42_COV_BUILD
+	if (g_cov && !ok)
+	{
+		__gcov_dump();
+		_exit(0);
+	}
+	if (g_cov)
+		__gcov_reset();
+# endif
+	g_info[0] = '\0';
+}
+
+static void	check_bool_gw(int ok, const char *expr, const char *file, int line,
+		const char *got, const char *want)
+{
+	if (g_ev_fd >= 0)
+	{
+		ev_set_str(0, got);
+		ev_set_str(1, want);
+	}
 	if (!ok)
 		start_ko(file, line, expr);
-	g_info[0] = '\0';
+	check_end(ok, file, line, expr);
+}
+
+static void	check_bool(int ok, const char *expr, const char *file, int line)
+{
+	check_bool_gw(ok, expr, file, line, ok ? "vrai" : "faux", "vrai");
 }
 
 static void	check_int(long long got, long long want, const char *expr,
 		const char *file, int line)
 {
-	g_checks++;
+	if (g_ev_fd >= 0)
+	{
+		ev_set_ll(0, got);
+		ev_set_ll(1, want);
+	}
 	if (got != want && start_ko(file, line, expr))
 		fprintf(stderr, "       obtenu   : %lld\n       attendu  : %lld\n",
 			got, want);
-	g_info[0] = '\0';
+	check_end(got == want, file, line, expr);
 }
 
 static void	check_sign(long long got, long long want, const char *expr,
 		const char *file, int line)
 {
-	g_checks++;
-	if (((got > 0) - (got < 0)) != ((want > 0) - (want < 0))
-		&& start_ko(file, line, expr))
+	int	ok;
+
+	ok = ((got > 0) - (got < 0)) == ((want > 0) - (want < 0));
+	if (g_ev_fd >= 0)
+	{
+		ev_set_ll(0, got);
+		ev_set_str(1, want > 0 ? "> 0" : want < 0 ? "< 0" : "0");
+	}
+	if (!ok && start_ko(file, line, expr))
 		fprintf(stderr, "       obtenu   : %lld\n"
 			"       attendu  : %lld (seul le signe compte)\n", got, want);
-	g_info[0] = '\0';
+	check_end(ok, file, line, expr);
 }
 
 static void	check_ptr(const void *got, const void *want, const char *expr,
 		const char *file, int line)
 {
-	g_checks++;
+	if (g_ev_fd >= 0)
+	{
+		ev_set_ptr(0, got);
+		ev_set_ptr(1, want);
+	}
 	if (got != want && start_ko(file, line, expr))
 	{
 		fprintf(stderr, "       obtenu   : %p\n       attendu  : %p\n",
@@ -297,7 +639,7 @@ static void	check_ptr(const void *got, const void *want, const char *expr,
 			fprintf(stderr, "       (obtenu = attendu %+td octets)\n",
 				(const char *)got - (const char *)want);
 	}
-	g_info[0] = '\0';
+	check_end(got == want, file, line, expr);
 }
 
 static void	check_str(const char *got, const char *want, const char *expr,
@@ -305,9 +647,13 @@ static void	check_str(const char *got, const char *want, const char *expr,
 {
 	int	same;
 
-	g_checks++;
 	same = (got == NULL && want == NULL)
 		|| (got != NULL && want != NULL && strcmp(got, want) == 0);
+	if (g_ev_fd >= 0)
+	{
+		ev_set_str(0, got);
+		ev_set_str(1, want);
+	}
 	if (!same && start_ko(file, line, expr))
 	{
 		fprintf(stderr, "       obtenu   : ");
@@ -316,7 +662,7 @@ static void	check_str(const char *got, const char *want, const char *expr,
 		print_str(want);
 		fprintf(stderr, "\n");
 	}
-	g_info[0] = '\0';
+	check_end(same, file, line, expr);
 }
 
 static void	check_str_free(char *got, const char *want, const char *expr,
@@ -330,9 +676,15 @@ static void	check_mem(const void *got, const void *want, size_t n,
 		const char *expr, const char *file, int line)
 {
 	size_t	i;
+	int		ok;
 
-	g_checks++;
-	if (got == NULL || memcmp(got, want, n) != 0)
+	ok = !(got == NULL || memcmp(got, want, n) != 0);
+	if (g_ev_fd >= 0)
+	{
+		ev_set_mem(0, got, n);
+		ev_set_mem(1, want, n);
+	}
+	if (!ok)
 	{
 		if (start_ko(file, line, expr))
 		{
@@ -349,7 +701,7 @@ static void	check_mem(const void *got, const void *want, size_t n,
 			fprintf(stderr, "\n");
 		}
 	}
-	g_info[0] = '\0';
+	check_end(ok, file, line, expr);
 }
 
 /* libere un tableau renvoye par ft_split (NULL accepte) */
@@ -391,15 +743,22 @@ static void	check_split(char **got, const char *expr, const char *file,
 {
 	va_list		ap;
 	va_list		ap2;
+	va_list		ap3;
 	const char	*want;
 	size_t		i;
 	int			ok;
 
-	g_checks++;
 	ok = (got != NULL);
 	i = 0;
 	va_start(ap, line);
 	va_copy(ap2, ap);
+	va_copy(ap3, ap);
+	if (g_ev_fd >= 0)
+	{
+		ev_set_words(0, got);
+		ev_set_words_va(1, ap3);
+	}
+	va_end(ap3);
 	while (ok)
 	{
 		want = va_arg(ap, const char *);
@@ -425,8 +784,8 @@ static void	check_split(char **got, const char *expr, const char *file,
 		fprintf(stderr, "NULL\n");
 	}
 	va_end(ap2);
+	check_end(ok, file, line, expr);
 	free_split(got);
-	g_info[0] = '\0';
 }
 
 /* ------------------------------------------------------------------------- */
@@ -453,6 +812,7 @@ static void	check_output(int fd, const void *want, size_t n, const char *expr,
 {
 	static char	buf[1 << 20];
 	ssize_t		size;
+	int			ok;
 
 	size = lseek(fd, 0, SEEK_END);
 	lseek(fd, 0, SEEK_SET);
@@ -460,8 +820,13 @@ static void	check_output(int fd, const void *want, size_t n, const char *expr,
 		size = 0;
 	if (read(fd, buf, (size_t)size) != size)
 		size = 0;
-	g_checks++;
-	if ((size_t)size != n || memcmp(buf, want, n) != 0)
+	ok = !((size_t)size != n || memcmp(buf, want, n) != 0);
+	if (g_ev_fd >= 0)
+	{
+		ev_set_mem(0, buf, (size_t)size);
+		ev_set_mem(1, want, n);
+	}
+	if (!ok)
 	{
 		if (start_ko(file, line, expr))
 		{
@@ -473,7 +838,7 @@ static void	check_output(int fd, const void *want, size_t n, const char *expr,
 			fprintf(stderr, "  (%zu octets)\n", n);
 		}
 	}
-	g_info[0] = '\0';
+	check_end(ok, file, line, expr);
 }
 
 /* ------------------------------------------------------------------------- */

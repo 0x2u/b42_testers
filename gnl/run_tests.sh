@@ -117,6 +117,10 @@ JOBS="$( (nproc || sysctl -n hw.ncpu || echo 4) 2>/dev/null | head -n 1)"
 case "$JOBS" in '' | *[!0-9]* | 0) JOBS=4 ;; esac
 
 START="$PWD" # le dossier d'ou tu lances le script (ton gnl)
+if [ -n "$B42_EVENTS" ]; then # evenements pour b42ui (ui/PROTOCOL.md) : chemin absolu, le script change de dossier
+	case "$B42_EVENTS" in /*) ;; *) B42_EVENTS="$PWD/$B42_EVENTS" ;; esac
+	export B42_EVENTS
+fi
 cd "$(dirname "$0")" || exit 1
 if [ -z "$GNL" ]; then
 	GNL="$START"
@@ -141,9 +145,36 @@ fi
 [ -n "$wanted" ] || wanted="$TESTS"
 
 # ---- petits outils ---------------------------------------------------------------
+# evenements pour b42ui : rien n'est ecrit sans B42_EVENTS (une seule commande printf par ligne)
+nev_ok=0
+nev_ko=0
+ev() { [ -n "$B42_EVENTS" ] || return 0; printf "$@" >>"$B42_EVENTS"; }
+evc() { printf '%s' "$1" | tr '\t\r\n' '   ' | cut -b 1-160; }
+# ev_ko_full <unite> <kind> <ufile> <uline> <aline> <titre|explication>
+ev_ko_full() { ev 'ko\t%s\t-\t0\t-\t-\t-\t%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$5" "$(evc "$6")"; }
+# ev_ko_unit <unite> <kind> <titre|explication>
+ev_ko_unit() { nev_ko=$((nev_ko + 1)); ev_ko_full "$1" "$2" - 0 0 "$3"; }
+# ev_units <fonction> : appelle <fonction> <test> <bs> pour chaque unite declaree
+ev_units() {
+	for _n in $wanted; do
+		[ -f "$TESTDIR/test_$_n.c" ] || continue
+		for _b in $SIZES; do "$1" "$_n" "$_b"; done
+	done
+}
+ev_no_src() { ev_ko_unit "$1@$2" file "Fichiers|aucun .c a tester (get_next_line.c / get_next_line_utils.c)"; }
+ev_no_build() {
+	m="$(grep 'error:' "$BUILD/bs_$2/err.txt" 2>/dev/null | head -n 1 | short | tr '|' '/')"
+	ev_ko_unit "$1@$2" compile "Compilation|ne compile pas avec -D BUFFER_SIZE=$2 : ${m:-erreur}"
+}
+ev_abort() { # <fonction par unite> : tout est KO, fin
+	ev_units "$1"
+	ev 'done\t%d\t%d\t%d\n' "$nev_ok" "$nev_ko" 0
+}
+ev_fn() { ev 'fn\t%s@%s\n' "$1" "$2"; }
 pre=0
 pre_ko() {
 	printf "${RED}[ !! ]${RESET} %s\n" "$1"
+	ev 'pre\tko\t%s\n' "$(evc "$1")"
 	pre=$((pre + 1))
 }
 
@@ -232,6 +263,104 @@ decorate() {
 	END { if (cut > 0) print "        (... " cut " lignes de trace de plus : -v)" }' "$1"
 }
 
+# san_parse <stderr du test> : "kind <TAB> titre|explication <TAB> ufile <TAB> uline <TAB> aline" (rien s'il n'y a pas de sanitizer)
+# ufile / uline : 1re ligne de TON code dans la pile de l'erreur (ou de l'allocation pour une fuite), aline : celle de la pile "allocated by"
+san_parse() {
+	awk -v g="$GNL/" '
+	function frame(l,   t, loc, path, rest, a, b) {
+		t = l; sub(/^[ \t]*#[0-9]+ 0x[0-9a-f]+ in /, "", t)
+		n = split(t, w, " "); loc = w[n]
+		if (!match(loc, /\.c:[0-9]+(:[0-9]+)?$/)) return 0
+		path = substr(loc, 1, RSTART + 1); rest = substr(loc, RSTART + 3); split(rest, a, ":"); fl = a[1] + 0
+		if (index(path, g) == 1) path = substr(path, length(g) + 1)
+		else if (path ~ /^\//) return 0
+		b = path; sub(/^.*\//, "", b)
+		if (b ~ /^(test_|real_wrap)/) return 0
+		fp = path
+		return 1
+	}
+	/ERROR: AddressSanitizer: / && !got {
+		t = $0; sub(/^.*ERROR: AddressSanitizer: /, "", t); sub(/ (on|at) (address|unknown|0x).*$/, "", t); sub(/ \(pc .*$/, "", t)
+		got = 1; ty = t; mode = 1; next
+	}
+	/ERROR: LeakSanitizer/ && !got { got = 1; ty = "leak"; mode = 0; next }
+	/runtime error:/ && !got {
+		if (match($0, /[^ ]+\.c:[0-9]+:[0-9]+: runtime error: .*/)) {
+			t = substr($0, RSTART, RLENGTH); ty = "ub"; got = 1; mode = 1
+			ub = t; sub(/^.*runtime error: /, "", ub)
+			loc = t; sub(/: runtime error: .*$/, "", loc)
+			if (match(loc, /:[0-9]+:[0-9]+$/)) { l2 = substr(loc, 1, RSTART - 1); u2 = substr(loc, RSTART + 1); sub(/:.*/, "", u2)
+				if (index(l2, g) == 1) l2 = substr(l2, length(g) + 1)
+				b = l2; sub(/^.*\//, "", b)
+				if (l2 !~ /^\// && b !~ /^test_/) { uf = l2; ul = u2 + 0 } }
+		}
+		next
+	}
+	/(READ|WRITE) of size/ && mode == 1 && rw == "" { rw = ($1 == "WRITE") ? "ecriture" : "lecture"; sz = $4; next }
+	/Direct leak of/ && ty == "leak" { if (seen++) mode = 9; else { mode = 4; bytes = $4 } ; next }
+	/Indirect leak of/ { mode = 9; next }
+	/freed by thread/ { if (mode == 1 || mode == 3) mode = 2; next }
+	/allocated by thread/ { if (mode == 1 || mode == 2) mode = 3; next }
+	/^[ \t]*#[0-9]+ 0x[0-9a-f]+ in / {
+		if (!frame($0)) next
+		if ((mode == 1 || mode == 4) && uf == "") { uf = fp; ul = fl; if (mode == 4) { al = fl; af = fp } }
+		else if (mode == 3 && al == 0) { al = fl; af = fp }
+		next
+	}
+	END {
+		if (!got) exit
+		kind = "sanitizer"
+		if (ty == "leak") { title = "LeakSanitizer : fuite memoire"; ex = bytes " octet(s) alloues ici et jamais liberes (chaque malloc doit avoir son free, aussi quand read ou malloc echoue)" }
+		else if (ty == "ub") { title = "UBSan : comportement indefini"; ex = ub }
+		else {
+			title = "AddressSanitizer : " ty
+			s = (sz != "") ? sz " octet" (sz + 0 > 1 ? "s" : "") : "des octets"
+			if (ty ~ /heap-buffer-overflow/) ex = (rw != "" ? rw : "acces") " de " s " apres la fin du bloc"
+			else if (ty ~ /heap-use-after-free/) ex = (rw != "" ? rw : "acces") " de " s " dans un bloc deja libere"
+			else if (ty ~ /double-free/) ex = "free() deux fois sur le meme bloc"
+			else if (ty ~ /attempting free/) ex = "free() sur un pointeur qui ne vient pas de malloc"
+			else if (ty ~ /stack-buffer-overflow/) ex = (rw != "" ? rw : "acces") " de " s " hors d un tableau sur la pile"
+			else if (ty ~ /stack-overflow/) { kind = "crash"; title = "Debordement de pile"; ex = "pile epuisee : un buffer de BUFFER_SIZE octets sur la pile ? utilise malloc" }
+			else if (ty ~ /SEGV/) { kind = "crash"; title = "Segfault"; ex = "acces a une adresse invalide (pointeur NULL ou perdu)" }
+			else ex = "erreur memoire detectee par AddressSanitizer"
+		}
+		gsub(/\|/, "/", ex)
+		printf "%s\t%s|%s\t%s\t%d\t%d\n", kind, title, ex, (uf != "" ? uf : "-"), ul + 0, (af == uf ? al + 0 : 0)
+	}' "$1"
+}
+
+# ev_final_ko <test> <bs> <code> <titre> <dossier du bs> : evenement ko d'une unite (le dernier evenement fait foi)
+ev_final_ko() {
+	nev_ko=$((nev_ko + 1))
+	[ -n "$B42_EVENTS" ] || return 0
+	u="$1@$2"
+	kof="$5/ko_$1"
+	t="$(printf '%s' "$4" | tr '|' '/')"
+	case "$3" in
+	124) ev_ko_full "$u" timeout - 0 0 "Timeout|get_next_line ne rend pas la main (boucle infinie ? trop lent ?)"; return 0 ;;
+	1)
+		if [ -s "$kof" ]; then cat "$kof" >>"$B42_EVENTS"; else ev_ko_full "$u" value - 0 0 "Verification|$t"; fi
+		return 0
+		;;
+	42)
+		san="$(san_parse "$5/err_$1.txt")"
+		if [ -n "$san" ]; then
+			IFS="$(printf '\t')" read -r sk sm suf sul sal <<EOF
+$san
+EOF
+			[ "$suf" = "-" ] && [ "$sk" = sanitizer ] && sk=crash
+			ev_ko_full "$u" "$sk" "$suf" "$sul" "$sal" "$sm"
+			return 0
+		fi
+		if [ -s "$kof" ]; then cat "$kof" >>"$B42_EVENTS"; else ev_ko_full "$u" crash - 0 0 "Sanitizer|$t"; fi
+		return 0
+		;;
+	134 | 6) ev_ko_full "$u" crash - 0 0 "Abort|$t" ;;
+	138 | 139 | 10 | 11) ev_ko_full "$u" crash - 0 0 "Segfault|$t" ;;
+	*) ev_ko_full "$u" crash - 0 0 "Plantage|$t" ;;
+	esac
+}
+
 # lev + norm : noms de fichiers proches (ex. get_next_line_util.c)
 names_check() { # liste attendue (1 par ligne) dans $1, listing du dossier dans $2
 	awk '
@@ -275,8 +404,26 @@ names_check() { # liste attendue (1 par ligne) dans $1, listing du dossier dans 
 	}' "$1" "$2"
 }
 
-rm -rf "$BUILD"
+if [ -n "$B42_EVENTS" ]; then # le fichier d'evenements peut etre dans build/ : on le garde
+	for e in "$BUILD"/* "$BUILD"/.[!.]*; do
+		[ -e "$e" ] || continue
+		[ "$PWD/$e" = "$B42_EVENTS" ] || rm -rf "$e"
+	done
+else
+	rm -rf "$BUILD"
+fi
 mkdir -p "$BUILD/plain" "$BUILD/err"
+if [ -n "$B42_EVENTS" ]; then
+	{ : >"$B42_EVENTS"; } 2>/dev/null || { B42_EVENTS=""; export B42_EVENTS; }
+fi
+if [ -n "$B42_EVENTS" ]; then
+	case "$GNL" in "$HOME"/*) disp="~${GNL#"$HOME"}" ;; *) disp="$GNL" ;; esac
+	ev 'hello\tgnl\t%s\t%s\t%s\t%s\n' "$(evc "$disp")" "${KINDS:--}" "$GNL" "$PWD"
+	ev 'group\ttests\n'
+	ev_units ev_fn
+	ev 'layout\tmatrix%s\n' "$(printf '\t%s' $SIZES)"
+	ev 'phase\tverification du sujet\n'
+fi
 printf "get_next_line_test  %s  ${DIM}(sanitizers : %s)${RESET}\n" "$GNL" "${KINDS:-aucun}"
 
 # ---- 1. le sujet -----------------------------------------------------------------
@@ -305,6 +452,7 @@ if [ -f "$BUILD/names.txt" ]; then
 fi
 if [ -z "$SRCS" ]; then
 	printf "${RED}Aucun .c a tester (get_next_line.c / get_next_line_utils.c)${RESET}\n"
+	ev_abort ev_no_src
 	exit 1
 fi
 
@@ -388,12 +536,14 @@ if [ "$UB" = 0 ]; then
 		grep -Eqi 'algorithm|algorithme' "$GNL/README.md" || pre_ko "README.md : l'explication et la justification de l'algorithme manquent (obligatoire pour gnl)"
 	fi
 	[ "$pre" -eq 0 ] && printf "${GREEN}[ OK ]${RESET} sujet : fichiers, header, compile avec et sans BUFFER_SIZE, read/malloc/free seulement, pas de globale ni de libft, README\n"
+	[ "$pre" -eq 0 ] && ev 'pre\tok\t%s\n' "sujet : fichiers, header, compile avec et sans BUFFER_SIZE, read/malloc/free seulement, pas de globale ni de libft, README"
 fi
 echo
 
 # ---- 2. un build par BUFFER_SIZE, puis tous les tests, en parallele ---------------
 [ "$OS" = "Darwin" ] && cc -c tests/real_wrap.c -o "$BUILD/real_wrap.o"
 export SAN WRAP WRAPLD GNL GNL_FLAGS SRCS BUILD TESTDIR TIMEOUT
+ev 'phase\tcompilation de ton gnl pour chaque BUFFER_SIZE\n'
 cat >"$BUILD/bs_one.sh" <<'EOF'
 #!/bin/sh
 bs="$1"
@@ -404,6 +554,7 @@ if (cd "$dir" && cc $GNL_FLAGS $SAN $WRAP -D BUFFER_SIZE="$bs" -I"$GNL" -c $SRCS
 fi
 EOF
 printf '%s\n' $SIZES | xargs -n 1 -P "$JOBS" sh "$BUILD/bs_one.sh"
+ev 'phase\ttests (%s x %s BUFFER_SIZE)\n' "$(echo $wanted | wc -w | tr -d ' ')" "$(echo $SIZES | wc -w | tr -d ' ')"
 
 cat >"$BUILD/test_one.sh" <<'EOF'
 #!/bin/sh
@@ -413,6 +564,10 @@ dir="$BUILD/bs_$bs"
 test_c="$TESTDIR/test_$name.c"
 [ -f "$dir/ok" ] || exit 0
 [ -f "$test_c" ] || exit 0
+if [ -n "$B42_EVENTS" ]; then
+	printf 'start\t%s@%s\n' "$name" "$bs" >>"$B42_EVENTS"
+	export B42_UNIT="$name@$bs" B42_KOFILE="$dir/ko_$name"
+fi
 bin="$dir/test_$name"
 if cc -Wall -Wextra -Wno-unused-function -Wno-unused-result $SAN $WRAP -D BUFFER_SIZE="$bs" -I"$GNL" -Itests \
 	"$test_c" "$dir"/*.o $WRAPLD -o "$bin" 2>"$dir/cc_$name.txt"; then
@@ -424,7 +579,13 @@ if cc -Wall -Wextra -Wno-unused-function -Wno-unused-result $SAN $WRAP -D BUFFER
 	else
 		(ulimit -s 8192 2>/dev/null; perl -e '$s = shift; $p = fork(); if (!$p) { exec @ARGV or exit 127 } $SIG{ALRM} = sub { kill 9, $p; waitpid $p, 0; exit 124 }; alarm $s; waitpid $p, 0; exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "$TIMEOUT" "$bin" >"$dir/out_$name.txt" 2>"$dir/err_$name.txt" </dev/null)
 	fi
-	echo $? >"$dir/code_$name"
+	rc=$?
+	echo $rc >"$dir/code_$name"
+	if [ -n "$B42_EVENTS" ]; then
+		n=$(tail -n 1 "$dir/out_$name.txt" 2>/dev/null | sed 's/^.*\///')
+		case "$n" in '' | *[!0-9]*) n=0 ;; esac
+		printf 'fin\t%s@%s\t%d\t%d\n' "$name" "$bs" "$rc" "$n" >>"$B42_EVENTS"
+	fi
 else
 	echo 1 >"$dir/cc_$name"
 fi
@@ -455,6 +616,7 @@ fi
 if [ "$(echo $badbs | wc -w | tr -d ' ')" -eq "$(echo $SIZES | wc -w | tr -d ' ')" ]; then
 	echo
 	printf "${RED}Aucun test lance : ton get_next_line ne compile avec aucun BUFFER_SIZE${RESET}\n"
+	ev_abort ev_no_build
 	exit 1
 fi
 
@@ -478,6 +640,7 @@ for name in $wanted; do
 		dir="$BUILD/bs_$bs"
 		if [ ! -f "$dir/ok" ]; then
 			printf '%s\tKO\tne compile pas avec ce BUFFER_SIZE\t\n' "$bs" >>"$rows"
+			ev_no_build "$name" "$bs"
 			continue
 		fi
 		if [ "$(cat "$dir/cc_$name" 2>/dev/null)" != 0 ]; then
@@ -487,10 +650,13 @@ for name in $wanted; do
 				"$dir/cc_$name.txt" | sed "s/^$SYM//" | sort -u | tr '\n' ' ')
 			if [ -n "$undef" ]; then
 				printf '%s\tKO\tsymbole(s) non defini(s) : %s(un .c n est pas compile : nom de fichier ?)\t\n' "$bs" "$undef" >>"$rows"
+				ev_ko_unit "$name@$bs" file "Fichiers|symbole(s) non defini(s) : $undef(un .c n est pas compile : nom de fichier ?)"
 			elif grep -q 'duplicate symbol\|multiple definition' "$dir/cc_$name.txt"; then
 				printf '%s\tKO\tsymbole defini 2 fois (un main() dans ton gnl ?)\t\n' "$bs" >>"$rows"
+				ev_ko_unit "$name@$bs" compile "Compilation|symbole defini 2 fois (un main() dans ton gnl ?)"
 			else
 				printf '%s\tKO\tle test ne compile pas (get_next_line.h ?)\t\n' "$bs" >>"$rows"
+				ev_ko_unit "$name@$bs" compile "Compilation|le test ne compile pas (get_next_line.h ?)"
 			fi
 			continue
 		fi
@@ -504,6 +670,7 @@ for name in $wanted; do
 		case "$code" in
 		0)
 			printf '%s\tOK\t\t%s\n' "$bs" "$counts" >>"$rows"
+			nev_ok=$((nev_ok + 1)); n="${counts#*/}"; case "$n" in '' | *[!0-9]*) n=0 ;; esac; ev 'ok\t%s@%s\t%d\n' "$name" "$bs" "$n"
 			nok=$((nok + 1))
 			total=$((total + ${counts#*/}))
 			continue
@@ -519,6 +686,7 @@ for name in $wanted; do
 			head="debordement de pile (un buffer de BUFFER_SIZE octets sur la pile ? utilise malloc)"
 		fi
 		printf '%s\tKO\t%s\t%s\n' "$bs" "$head" "$counts" >>"$rows"
+		ev_final_ko "$name" "$bs" "$code" "$head" "$dir"
 	done
 	if [ "$nok" -eq "$nsizes" ]; then
 		printf "${GREEN}[ OK ]${RESET} %-12s %d BUFFER_SIZE, %d verifications\n" "$name" "$nsizes" "$total"
@@ -555,6 +723,7 @@ for name in $wanted; do
 done
 
 # ---- 4. bilan ------------------------------------------------------------------
+ev 'done\t%d\t%d\t%d\n' "$nev_ok" "$nev_ko" 0
 echo
 printf "${GREEN}%d test(s) OK${RESET}, ${RED}%d KO${RESET}  ${DIM}(%d BUFFER_SIZE)${RESET}\n" "$passed" "$failed" "$nsizes"
 if [ "$pre" -gt 0 ]; then

@@ -18,6 +18,7 @@
 # include <stdio.h>
 # include <stdlib.h>
 # include <string.h>
+# include <time.h>
 # include <sys/stat.h>
 # include <sys/wait.h>
 # include <unistd.h>
@@ -62,14 +63,193 @@ static int	g_fails;
 static int	g_max_shown = 3;
 static char	g_info[256];
 
+/* ------------------------------------------------------------------------- */
+/*  Evenements pour b42ui (voir ui/PROTOCOL.md) : seulement si B42_EVENTS et   */
+/*  B42_UNIT sont definis. Un write() par ligne, sans malloc (les wrappers).   */
+/* ------------------------------------------------------------------------- */
+
+static const char	*g_ev_path;
+static const char	*g_ev_unit;
+static const char	*g_ev_kofile;
+static char			g_ev_pending[1024];
+static size_t		g_ev_len;
+static long long	g_ev_last;
+static int			g_ev_ko_done;
+
+static void	ev_write(const char *path, const char *buf, size_t len, int flags)
+{
+	int	fd;
+
+	fd = open(path, O_WRONLY | O_CREAT | flags, 0644);
+	if (fd < 0)
+		return ;
+	if (write(fd, buf, len) < 0)
+		len = 0;
+	close(fd);
+}
+
+/* copie s[0..n[ dans out (161 octets au plus) ; esc : echappement a la C, sinon les caracteres de controle deviennent des espaces */
+static void	ev_str(char *out, const char *s, size_t n, int esc)
+{
+	size_t			o;
+	size_t			i;
+	char			tok[8];
+	size_t			tl;
+	unsigned char	c;
+
+	o = 0;
+	i = 0;
+	while (s != NULL && i < n && s[i])
+	{
+		c = (unsigned char)s[i++];
+		if (!esc)
+			tok[0] = (c < 32 || c == 127) ? ' ' : (char)c;
+		tl = 1;
+		if (esc && c == '\n')
+			tl = (size_t)snprintf(tok, sizeof(tok), "\\n");
+		else if (esc && c == '\t')
+			tl = (size_t)snprintf(tok, sizeof(tok), "\\t");
+		else if (esc && (c == '\\' || c == '"'))
+			tl = (size_t)snprintf(tok, sizeof(tok), "\\%c", c);
+		else if (esc && (c < 32 || c >= 127))
+			tl = (size_t)snprintf(tok, sizeof(tok), "\\x%02x", c);
+		else if (esc)
+			tok[0] = (char)c;
+		if (o + tl > 160)
+			break ;
+		memcpy(out + o, tok, tl);
+		o += tl;
+	}
+	out[o] = '\0';
+}
+
+static long long	ev_now_ms(void)
+{
+	struct timespec	ts;
+
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return ((long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
+}
+
+static void	ev_flush(void)
+{
+	if (g_ev_path != NULL && g_ev_len > 0)
+		ev_write(g_ev_path, g_ev_pending, g_ev_len, O_APPEND);
+	g_ev_len = 0;
+}
+
+/* got / want : deja echappes ; au plus un evenement par 40 ms, le premier toujours, le dernier a test_end */
+static void	ev_check(const char *expr, const char *file, int line,
+		const char *got, const char *want)
+{
+	char		e[161];
+	char		f[161];
+	char		v[161];
+	long long	now;
+
+	if (g_ev_path == NULL || g_ev_unit == NULL)
+		return ;
+	ev_str(e, expr, 160, 1);
+	ev_str(f, file, 160, 1);
+	ev_str(v, g_info, sizeof(g_info), 0);
+	g_ev_len = (size_t)snprintf(g_ev_pending, sizeof(g_ev_pending),
+			"check\t%s\t%d\t0\t%s\t%d\t%s\t%s\t%s\t%s\n", g_ev_unit,
+			g_checks, f, line, e, got, want, v[0] ? v : "-");
+	now = ev_now_ms();
+	if (g_checks == 1 || now - g_ev_last >= 40)
+	{
+		ev_flush();
+		g_ev_last = now;
+	}
+}
+
+/* la premiere verification ratee : run_tests.sh en fait l'evenement ko (kind value) */
+static void	ev_ko(const char *expr, const char *file, int line,
+		const char *got, const char *want)
+{
+	char	e[161];
+	char	f[161];
+	char	buf[1024];
+	int		len;
+
+	if (g_ev_kofile == NULL || g_ev_unit == NULL || g_ev_ko_done)
+		return ;
+	g_ev_ko_done = 1;
+	ev_str(e, expr, 160, 1);
+	ev_str(f, file, 160, 1);
+	len = snprintf(buf, sizeof(buf), "ko\t%s\t%s\t%d\t%s\t%s\t%s\tvalue\t-\t0\t0\t-\n",
+			g_ev_unit, f, line, e, got, want);
+	ev_write(g_ev_kofile, buf, (size_t)len, O_TRUNC);
+}
+
+static void	ev_bool(int ok, const char *expr, const char *file, int line)
+{
+	ev_check(expr, file, line, ok ? "true" : "false", "true");
+	if (!ok)
+		ev_ko(expr, file, line, "false", "true");
+}
+
+static void	ev_int(long long got, long long want, const char *expr,
+		const char *file, int line)
+{
+	char	g[32];
+	char	w[32];
+
+	snprintf(g, sizeof(g), "%lld", got);
+	snprintf(w, sizeof(w), "%lld", want);
+	ev_check(expr, file, line, g, w);
+	if (got != want)
+		ev_ko(expr, file, line, g, w);
+}
+
+static void	ev_line(const char *got, size_t glen, const char *want, size_t n,
+		int ok, const char *expr, const char *file, int line)
+{
+	char	g[161];
+	char	w[161];
+
+	if (g_ev_path == NULL || g_ev_unit == NULL)
+		return ;
+	if (got != NULL)
+		ev_str(g, got, glen, 1);
+	else
+		snprintf(g, sizeof(g), "(null)");
+	if (want != NULL)
+		ev_str(w, want, n, 1);
+	else
+		snprintf(w, sizeof(w), "(null)");
+	ev_check(expr, file, line, g, w);
+	if (!ok)
+		ev_ko(expr, file, line, g, w);
+}
+
+static void	ev_inject(const char *kind, int k)
+{
+	char	buf[256];
+	int		len;
+
+	if (g_ev_path == NULL || g_ev_unit == NULL || k <= 0)
+		return ;
+	len = snprintf(buf, sizeof(buf), "inject\t%s\t%s\t%d\t0\n", g_ev_unit, kind, k);
+	ev_write(g_ev_path, buf, (size_t)len, O_APPEND);
+}
+
 /* nombre d'erreurs detaillees par test : 3 par defaut, B42_MAX_SHOWN=n pour changer (run_tests.sh -v : 8) */
 __attribute__((constructor))
 static void	tester_init(void)
 {
 	const char	*v = getenv("B42_MAX_SHOWN");
+	const char	*p = getenv("B42_EVENTS");
+	const char	*u = getenv("B42_UNIT");
 
 	if (v != NULL && atoi(v) > 0)
 		g_max_shown = atoi(v);
+	if (p != NULL && p[0] && u != NULL && u[0])
+	{
+		g_ev_path = p;
+		g_ev_unit = u;
+		g_ev_kofile = getenv("B42_KOFILE");
+	}
 }
 
 static int	leak_check(void); /* definie plus bas : seulement utile sur macOS */
@@ -88,6 +268,7 @@ static int	test_end(void)
 {
 	int	leak;
 
+	ev_flush();
 	if (g_fails > g_max_shown)
 		fprintf(stderr, "  ... et %d autres verifications KO (non detaillees)\n",
 			g_fails - g_max_shown);
@@ -171,6 +352,7 @@ static int	start_ko(const char *file, int line, const char *expr)
 static void	check_bool(int ok, const char *expr, const char *file, int line)
 {
 	g_checks++;
+	ev_bool(ok, expr, file, line);
 	if (!ok)
 		start_ko(file, line, expr);
 	g_info[0] = '\0';
@@ -180,6 +362,7 @@ static void	check_int(long long got, long long want, const char *expr,
 		const char *file, int line)
 {
 	g_checks++;
+	ev_int(got, want, expr, file, line);
 	if (got != want && start_ko(file, line, expr))
 		fprintf(stderr, "       obtenu   : %lld\n       attendu  : %lld\n",
 			got, want);
@@ -199,6 +382,7 @@ static int	check_line(char *got, const char *want, size_t n,
 		ok = (got == NULL);
 	else
 		ok = (got != NULL && glen == n && memcmp(got, want, n) == 0);
+	ev_line(got, glen, want, n, ok, expr, file, line);
 	if (!ok && start_ko(file, line, expr))
 	{
 		fprintf(stderr, "       obtenu   : ");
@@ -383,6 +567,7 @@ ssize_t	__wrap_read(int fd, void *buf, size_t n)
 /* le n-ieme malloc (ou read) a partir de maintenant echouera */
 static void	malloc_fail_at(int n)
 {
+	ev_inject("malloc", n);
 	g_malloc_fail_at = n;
 	g_malloc_calls = 0;
 	g_malloc_failed = 0;
@@ -390,6 +575,7 @@ static void	malloc_fail_at(int n)
 
 static void	read_fail_at(int n)
 {
+	ev_inject("read", n);
 	g_read_fail_at = n;
 	g_read_calls = 0;
 	g_read_failed = 0;

@@ -40,6 +40,16 @@ for a in "$@"; do
 	esac
 done
 
+# evenements pour b42ui (ui/PROTOCOL.md) : B42_EVENTS=<fichier> ; sans cette variable, rien ne change
+if [ -n "${B42_EVENTS:-}" ]; then
+	case "$B42_EVENTS" in
+	/*) ;;
+	*) B42_EVENTS="$PWD/$B42_EVENTS" ;;
+	esac
+	export B42_EVENTS
+	: >"$B42_EVENTS"
+fi
+
 LIBFT_IN="${LIBFT:-$PWD}" # par defaut : le dossier d'ou tu lances le script (ta libft)
 LIBFT="$(cd "$LIBFT_IN" 2>/dev/null && pwd)"
 BUILD="build"
@@ -323,6 +333,276 @@ decorate() {
 	}' "$1"
 }
 
+# ---- evenements (ui/PROTOCOL.md) : tout ce qui suit est sans effet quand B42_EVENTS n'est pas defini ----
+
+TAB="$(printf '\t')"
+
+# set_ko <kind> <ufile> <uline> <aline> <msg> [file line expr] : le KO definitif de l'unite (variables e_*)
+set_ko() {
+	e_kind="$1"
+	e_ufile="$2"
+	e_uline="$3"
+	e_aline="$4"
+	e_msg="$5"
+	e_file="${6:--}"
+	e_line="${7:-0}"
+	e_expr="${8:--}"
+}
+
+# set_issue : pareil pour un probleme de nom / prototype, qui ne compte que si les tests passent (le 1er gagne)
+set_issue() {
+	[ -z "$i_kind" ] || return 0
+	i_kind="$1"
+	i_ufile="$2"
+	i_uline="$3"
+	i_aline="$4"
+	i_msg="$5"
+}
+
+# emit_ko : ecrit le KO de l'unite. Pour une valeur fausse le programme de test l'a deja ecrit (avec les vraies valeurs)
+emit_ko() {
+	if [ "$e_kind" = value ]; then
+		grep -q "^ko$TAB$name$TAB" "$B42_EVENTS" 2>/dev/null && return 0
+		ev ko "$name" - 0 - - - value - 0 0 "-"
+		return 0
+	fi
+	ev ko "$name" "$e_file" "$e_line" "$e_expr" - - "$e_kind" "$e_ufile" "$e_uline" "$e_aline" "$e_msg"
+}
+
+# cc_first_error <sortie du compilateur> : remplit cc_line et cc_msg avec la 1re erreur
+cc_first_error() {
+	cc_line=0
+	cc_msg="ne compile pas"
+	l="$(awk '/(fatal )?error:/ {
+		l = $0; ln = 0
+		if (match(l, /\.[ch]:[0-9]+:/)) ln = substr(l, RSTART + 3, RLENGTH - 4) + 0
+		sub(/^.*error: /, "", l); print ln "\t" l; exit }' "$1" 2>/dev/null)"
+	[ -n "$l" ] || return 0
+	IFS="$TAB" read -r cc_line cc_msg <<EOF
+$l
+EOF
+}
+
+# def_line <nom> : la ligne ou ft_<nom> est definie dans ft_<nom>.c (1 si introuvable)
+def_line() {
+	l="$(grep -n "ft_$1[[:space:]]*(" "$LIBFT/ft_$1.c" 2>/dev/null | grep -v ':[[:space:]]*\(/\*\|\*\|//\|#\)' | head -n 1 | cut -d: -f1)"
+	echo "${l:-1}"
+}
+
+# san_info <stderr du test> <test.c> <nom> : le rapport ASan / UBSan / fuite, en une ligne (champs separes par une tabulation) :
+# kind ufile uline aline file line expr titre|explication     (ou "none" quand il n'y en a pas)
+san_info() {
+	awk -v testc="$2" -v lib="$LIBFT" -v name="$3" -v srcf="$LIBFT/ft_$3.c" '
+	function base(p) { sub(/^.*\//, "", p); return p }
+	function relp(p) { if (index(p, lib "/") == 1) return substr(p, length(lib) + 2); return base(p) }
+	function oct(n) { return n == 1 ? "octet" : "octets" }
+	function clean(s) { gsub(/[\t|]/, " ", s); return s }
+	# une ligne de la trace : chemin:ligne ; on retient le 1er endroit de TON code (ft_*.c) de chaque pile, et la ligne du test
+	function frame(loc,   p, ln) {
+		ln = loc; sub(/^.*:/, "", ln); p = loc; sub(/:[0-9]+$/, "", p)
+		if (ln !~ /^[0-9]+$/) return
+		if (base(p) ~ /^ft_.*\.c$/) { if (!(sect in uf)) { uf[sect] = relp(p); ul[sect] = ln + 0 } }
+		else if (base(p) ~ /^test_ft_.*\.c$/ && (sect == "main" || sect == "ub") && tl == 0) tl = ln + 0
+	}
+	function asan_expl(   w, a) {
+		a = (rw == "") ? "acces" : rw " de " sz " " oct(sz)
+		if (ty == "heap-buffer-overflow")
+			return a (where == "right" ? " apres la fin du bloc" : where == "left" ? " avant le debut du bloc" : " hors du bloc")
+		if (ty == "heap-use-after-free") return a " dans un bloc deja libere"
+		if (ty == "stack-buffer-overflow" || ty == "stack-buffer-underflow") return a " hors d une variable locale (tableau sur la pile)"
+		if (ty == "global-buffer-overflow") return a " hors d une variable globale"
+		if (ty ~ /use-after-(return|scope)/) return "variable locale utilisee apres la fin de sa fonction ou de son bloc"
+		if (ty == "double-free") return "free() appele deux fois sur le meme bloc"
+		if (ty == "bad-free") return "free() sur une adresse qui ne vient pas de malloc"
+		if (ty == "SEGV") return "acces memoire invalide (adresse " adr (adr ~ /^0x0*[0-9a-f]?[0-9a-f]?[0-9a-f]$/ ? ", pointeur NULL ?" : "") ")"
+		if (ty == "stack-overflow") return "debordement de pile (recursion infinie ?)"
+		if (ty ~ /param-overlap/) return "zones memoire qui se chevauchent (memmove, pas memcpy)"
+		if (ty == "negative-size-param") return "taille negative passee a une fonction memoire (size_t a l envers ?)"
+		if (ty == "allocation-size-too-big") return "malloc demande une taille enorme (calcul de taille faux ?)"
+		if (ty == "leak") {
+			if (lsum == "") return "memoire allouee puis jamais liberee"
+			nb = lsum; sub(/^SUMMARY: [A-Za-z]*Sanitizer: /, "", nb); na = lsum; sub(/^.*leaked in /, "", na)
+			return (nb + 0) " " oct(nb + 0) " alloues avec malloc puis jamais liberes (" (na + 0) " allocation(s))"
+		}
+		return "voir la trace du sanitizer (./run_tests.sh -v " name ")"
+	}
+	function ub_kind(m) {
+		if (m ~ /out of bounds/) return "array-bounds"
+		if (m ~ /null pointer/) return "null-pointer"
+		if (m ~ /shift/) return "shift"
+		if (m ~ /division by zero/) return "division-by-zero"
+		if (m ~ /misaligned/) return "misaligned-access"
+		if (m ~ /overflow/) return "overflow"
+		if (m ~ /not a valid value/) return "invalid-value"
+		return "undefined-behavior"
+	}
+	function ub_expl(k, m) {
+		if (k == "array-bounds") return "acces hors des limites d un tableau (" m ")"
+		if (k == "null-pointer") return "pointeur NULL utilise (" m ")"
+		if (k == "shift") return "decalage de bits invalide (" m ")"
+		if (k == "division-by-zero") return "division par zero"
+		if (k == "misaligned-access") return "acces memoire mal aligne (" m ")"
+		if (k == "overflow") return "depassement (" m ")"
+		return "comportement indefini (" m ")"
+	}
+	BEGIN {
+		while ((getline l < testc) > 0) { n++; src[n] = l }
+		defline = 1
+		while ((getline l < srcf) > 0) {
+			m++
+			if (!dd && l ~ ("ft_" name "[ \t]*\\(") && l !~ /^[ \t]*(\/\*|\*|\/\/|#)/) { defline = m; dd = 1 }
+		}
+		sect = "main"
+	}
+	/ERROR: (Address|Leak)Sanitizer:/ && !found {
+		found = 1; sect = "main"
+		t = $0; sub(/^.*ERROR: /, "", t); san = t; sub(/:.*$/, "", san)
+		ty = t; sub(/^[^:]*: */, "", ty)
+		if (san ~ /Leak/) ty = "leak"
+		else if (ty ~ /^attempting double-free/) ty = "double-free"
+		else if (ty ~ /^attempting free on address which/) ty = "bad-free"
+		else if (ty ~ /^requested allocation size/) ty = "allocation-size-too-big"
+		else {
+			adr = ty
+			if (sub(/^[^ ]* on (unknown )?address /, "", adr)) sub(/[ ,(].*$/, "", adr); else adr = "?"
+			sub(/[ :(].*$/, "", ty)
+		}
+		next
+	}
+	/runtime error:/ && !found {
+		if (match($0, /[^ ]*\.[ch]:[0-9]+:[0-9]+: runtime error: .*/)) {
+			s = substr($0, RSTART, RLENGTH); loc = s; sub(/: runtime error: .*$/, "", loc); sub(/:[0-9]+$/, "", loc)
+			ubm = s; sub(/^.*runtime error: /, "", ubm)
+			if (!ub) { ub = 1; sect = "ub"; ubmsg = ubm; frame(loc) }
+		}
+		next
+	}
+	/^  fuite .*:/ { macleak = 1; macdesc = $0; sub(/^[^:]*: */, "", macdesc); next }
+	/(freed by thread|previously allocated by thread|allocated by thread)/ { sect = ($0 ~ /freed by/) ? "freed" : "alloc"; next }
+	/(Direct|Indirect) leak of/ { lk++; sect = (lk == 1) ? "leak" : "leakx"; next }
+	/^SUMMARY: .*leaked in/ { lsum = $0; next }
+	/^[ \t]*(READ|WRITE) of size [0-9]+/ { if (rw == "") { rw = ($1 == "READ") ? "lecture" : "ecriture"; sz = $4 + 0 } next }
+	/ is located [0-9]+ bytes / { if (where == "") where = ($0 ~ /(to the right of|after)/) ? "right" : ($0 ~ /(to the left of|before)/) ? "left" : "inside"; next }
+	/^[ \t]*#[0-9]+ 0x[0-9a-f]+ in / {
+		t = $0; sub(/^[ \t]*#[0-9]+ 0x[0-9a-f]+ in /, "", t)
+		loc = t; sub(/^[^ ]+ /, "", loc)
+		if (loc ~ /:[0-9]+:[0-9]+$/) sub(/:[0-9]+$/, "", loc)
+		if (sect != "leakx") frame(loc)
+		next
+	}
+	END {
+		if (!found && !ub && !macleak) { print "none"; exit }
+		kind = "sanitizer"
+		if (found) {
+			if (ty == "leak") title = "LeakSanitizer : memory leak"; else title = san " : " ty
+			if (ty == "SEGV" || ty == "stack-overflow") kind = "crash"
+			expl = asan_expl(); pf = (ty == "leak") ? "leak" : "main"
+		} else if (ub) {
+			k = ub_kind(ubmsg); title = "UndefinedBehaviorSanitizer : " k; expl = ub_expl(k, ubmsg); pf = "ub"
+		} else {
+			title = "Fuite memoire"; expl = macdesc; pf = "leak"
+		}
+		ufile = ""; uline = 0
+		nn = split(pf " main " (ty == "heap-use-after-free" ? "freed alloc" : "alloc freed") " leak ub", order, " ")
+		for (i = 1; i <= nn; i++) if (order[i] in uf) { ufile = uf[order[i]]; uline = ul[order[i]]; break }
+		if (ufile == "") { ufile = "ft_" name ".c"; uline = defline }
+		ak = (pf == "leak") ? "leak" : "alloc"
+		aline = ((ak in ul) && uf[ak] == ufile) ? ul[ak] : 0
+		tfile = "-"; texpr = "-"
+		if (tl > 0) { tfile = testc; texpr = src[tl]; sub(/^[ \t]+/, "", texpr); gsub(/\t/, " ", texpr); if (texpr == "") texpr = "-" }
+		printf "%s\t%s\t%d\t%d\t%s\t%d\t%s\t%s|%s\n", kind, ufile, uline, aline, tfile, tl + 0, texpr, clean(title), clean(expl)
+	}' "$1"
+}
+
+# run_ko : remplit e_* d'apres le code de sortie du test ($code), son stderr et le rapport du sanitizer
+run_ko() {
+	case "$code" in
+	1) set_ko value - 0 0 - ;;
+	124) set_ko timeout - 0 0 "Timeout|plus de $TIMEOUT s : boucle infinie ?" ;;
+	*)
+		info="$(san_info "$BUILD/err_$name.txt" "$test_c" "$name")"
+		case "$info" in
+		none | '')
+			case "$code" in
+			134 | 6) set_ko crash - 0 0 "Abort|abort (free invalide, assert ?)" ;;
+			138 | 139 | 10 | 11) set_ko crash - 0 0 "Segfault|acces memoire invalide" ;;
+			42) set_ko sanitizer "ft_$name.c" "$(def_line "$name")" 0 "Sanitizer|erreur memoire / fuite / comportement indefini" ;;
+			*) set_ko crash - 0 0 "Plantage|code de sortie $code" ;;
+			esac
+			;;
+		*)
+			IFS="$TAB" read -r s_kind s_ufile s_uline s_aline s_tfile s_tline s_texpr s_msg <<EOF
+$info
+EOF
+			set_ko "$s_kind" "$s_ufile" "$s_uline" "$s_aline" "$s_msg" "$s_tfile" "$s_tline" "$s_texpr"
+			;;
+		esac
+		;;
+	esac
+}
+
+# couverture de l'appel fautif d'une fonction a valeur fausse : tester.h, compile avec -DB42_COV_BUILD, remet les compteurs de
+# gcov a zero apres chaque verification reussie et les ecrit a la 1re qui rate (B42_COV=1). Seulement avec gcc/clang + gcov, au
+# plus COV_MAX fonctions, jamais de sortie ni d'effet sur le resultat.
+COV_MAX=6
+cov_n=0
+COV_GCOV=""
+COV_CHECKED=""
+cov_try() {
+	rm -f "$BUILD/cov/probe/p.c.gcov"
+	(cd "$BUILD/cov/probe" && run_timeout 10 $1 -o . p.c) >/dev/null 2>&1 && [ -f "$BUILD/cov/probe/p.c.gcov" ] && COV_GCOV="$1"
+}
+cov_probe() {
+	COV_CHECKED=1
+	mkdir -p "$BUILD/cov/probe" || return 0
+	printf 'int main(void)\n{\n\treturn (0);\n}\n' >"$BUILD/cov/probe/p.c"
+	cc $SAN --coverage "$BUILD/cov/probe/p.c" -o "$BUILD/cov/probe/p" >/dev/null 2>&1 || return 0
+	run_timeout 5 "$BUILD/cov/probe/p" >/dev/null 2>&1 || return 0
+	case "$(cc --version 2>&1)" in
+	*clang*) cov_try "llvm-cov gcov" || cov_try "xcrun llvm-cov gcov" || cov_try gcov ;;
+	*) cov_try gcov ;;
+	esac
+	return 0
+}
+# cov_run <nom> : ecrit l'evenement cov de ft_<nom>.c
+cov_run() {
+	[ -n "$COV_CHECKED" ] || cov_probe
+	[ -n "$COV_GCOV" ] || return 0
+	[ "$cov_n" -lt "$COV_MAX" ] || return 0
+	[ -f "$LIBFT/ft_$1.c" ] || return 0
+	cov_n=$((cov_n + 1))
+	cvd="$BUILD/cov/$1"
+	rm -rf "$cvd"
+	mkdir -p "$cvd" || return 0
+	cc -Wall -Wextra -Werror $SAN $WRAP --coverage -I"$LIBFT" -c "$LIBFT/ft_$1.c" -o "$cvd/ft_$1.o" >/dev/null 2>&1 || return 0
+	cc -Wall -Wextra -Wno-unused-function $SAN $WRAP --coverage -DB42_COV_BUILD -I"$LIBFT" -Itests "$test_c" \
+		"$cvd/ft_$1.o" "$BUILD/libft.a" $WRAPLD $LIBBSD -o "$cvd/bin" >/dev/null 2>&1 || return 0
+	(
+		B42_EVENTS=""
+		B42_UNIT="$1"
+		B42_COV=1
+		export B42_EVENTS B42_UNIT B42_COV
+		run_timeout 3 "$cvd/bin" >/dev/null 2>&1
+	)
+	[ -f "$cvd/ft_$1.gcda" ] || return 0
+	(cd "$cvd" && run_timeout 10 $COV_GCOV -o . "$LIBFT/ft_$1.c") >/dev/null 2>&1
+	[ -f "$cvd/ft_$1.c.gcov" ] || return 0
+	cvspec="$(awk -F: '
+		{
+			c = $1; gsub(/ /, "", c); ln = $2 + 0
+			if (ln <= 0 || c == "-") next
+			if (c ~ /^#+$/ || c ~ /^=+$/) c = 0
+			else if (c ~ /^[0-9]+\*?$/) sub(/\*/, "", c)
+			else next
+			p = ln "=" c
+			if (length(spec) + length(p) + 1 > 900) next
+			spec = spec (spec == "" ? "" : ",") p
+		}
+		END { print spec }' "$cvd/ft_$1.c.gcov")"
+	[ -n "$cvspec" ] && ev cov "$1" "ft_$1.c" "$cvspec"
+	return 0
+}
+
 
 # project_check : Makefile et depot, d'apres le sujet (rules, pas de relink, ar, flags, pas de global, fichiers du depot, README)
 # Tout se passe dans une copie (build/proj) : ton dossier n'est pas touche.
@@ -413,6 +693,7 @@ project_report() {
 		done <"$BUILD/proj.txt"
 	else
 		printf "${GREEN}[ OK ]${RESET} Makefile et depot : regles, pas de relink, cc -Wall -Wextra -Werror, ar, pas de globale, README\n"
+		ev pre ok "Makefile et depot : regles, pas de relink, cc -Wall -Wextra -Werror, ar, pas de globale, README"
 	fi
 }
 
@@ -422,6 +703,7 @@ pre=0
 pre_ko() {
 	printf "${RED}[ !! ]${RESET} %s\n" "$1"
 	pre=$((pre + 1))
+	ev pre ko "$1"
 }
 rm -rf "$BUILD"
 mkdir -p "$BUILD/obj" "$BUILD/err" "$BUILD/sym"
@@ -430,8 +712,66 @@ index_header
 TESTDIR="tests"
 [ "$NULLMODE" = 1 ] && TESTDIR="tests/null"
 
+# evenements : ev <nom> <champs>... (une ligne par appel, ui/PROTOCOL.md) ; ev.sh est aussi lu par test_one.sh
+cat >"$BUILD/ev.sh" <<'EOF'
+ev_on() { [ -n "${B42_EVENTS:-}" ]; }
+ev() {
+	ev_on || return 0
+	LC_ALL=C awk 'BEGIN {
+		for (i = 128; i < 192; i++) cont = cont sprintf("%c", i)
+		for (i = 192; i < 256; i++) lead = lead sprintf("%c", i)
+		for (i = 1; i < ARGC; i++) {
+			s = ARGV[i]; gsub(/[\t\r\n]/, " ", s)
+			lim = (ARGV[1] == "cov" && i == 4) ? 900 : 160
+			if (length(s) > lim) {
+				nx = substr(s, lim + 1, 1); s = substr(s, 1, lim)
+				if (index(cont, nx) > 0) {
+					while (s != "" && index(cont, substr(s, length(s), 1)) > 0) s = substr(s, 1, length(s) - 1)
+					if (s != "" && index(lead, substr(s, length(s), 1)) > 0) s = substr(s, 1, length(s) - 1)
+				}
+			}
+			if (s == "") s = "-"
+			line = line (i > 1 ? "\t" : "") s
+		}
+		print line
+	}' "$@" >>"$B42_EVENTS"
+}
+EOF
+. "$BUILD/ev.sh"
+if ev_on; then
+	shown="$LIBFT"
+	if [ -n "$HOME" ]; then
+		case "$LIBFT" in
+		"$HOME") shown="~" ;;
+		"$HOME"/*) shown="~${LIBFT#"$HOME"}" ;;
+		esac
+	fi
+	ev hello libft "$shown" "${KINDS:--}" "$LIBFT" "$(pwd)"
+	seen=""
+	for grp in libc additionnelles listes; do
+		case "$grp" in
+		libc) gl="$PART1" ;;
+		additionnelles) gl="$PART2" ;;
+		*) gl="$PART3" ;;
+		esac
+		gl=" $(echo $gl) "
+		gdone=0
+		for n in ${wanted:-$ALL}; do
+			case "$gl" in *" $n "*) ;; *) continue ;; esac
+			case " $seen " in *" $n "*) continue ;; esac
+			[ -f "$TESTDIR/test_ft_$n.c" ] || continue
+			seen="$seen $n"
+			[ "$gdone" = 1 ] || ev group "$grp"
+			gdone=1
+			ev fn "$n"
+		done
+	done
+	ev layout grid
+fi
+
 printf "libft_test  %s  ${DIM}(sanitizers : %s)${RESET}\n" "$LIBFT" "${KINDS:-aucun}"
 if [ "$NULLMODE" = 0 ]; then
+	ev phase "fichiers et libft.h"
 	{
 		echo libft.h
 		echo Makefile
@@ -518,7 +858,10 @@ if [ "$NULLMODE" = 0 ]; then
 			show_errors "$BUILD/err/proto.txt" 3
 		fi
 	fi
-	[ "$pre" -eq 0 ] && printf "${GREEN}[ OK ]${RESET} fichiers et libft.h : noms, casse, compilation, garde d'inclusion\n"
+	if [ "$pre" -eq 0 ]; then
+		printf "${GREEN}[ OK ]${RESET} fichiers et libft.h : noms, casse, compilation, garde d'inclusion\n"
+		ev pre ok "fichiers et libft.h : noms, casse, compilation, garde d'inclusion"
+	fi
 	# Makefile / depot : seulement pour une verification complete (pas quand on cible une fonction) ; en parallele du reste
 	PROJ_PID=""
 	if [ -z "$wanted" ]; then
@@ -528,6 +871,7 @@ if [ "$NULLMODE" = 0 ]; then
 fi
 
 # ---- 3. compilation de la libft (flags du sujet + sanitizers), un fichier par processus -------
+ev phase "compilation de ta libft"
 [ "$OS" = "Darwin" ] && cc -c tests/real_malloc.c -o "$BUILD/real_malloc.o"
 export SAN WRAP WRAPLD LIBBSD LIBFT BUILD TESTDIR TIMEOUT SYM NM_OK
 cat >"$BUILD/cc_one.sh" <<'EOF'
@@ -578,18 +922,31 @@ if cc -Wall -Wextra -Wno-unused-function $SAN $WRAP -I"$LIBFT" -Itests "$test_c"
 	"$BUILD/libft.a" $WRAPLD $LIBBSD -o "$bin" 2>"$BUILD/err/test_$name.txt"; then
 	echo 0 >"$BUILD/cc_$name"
 	if command -v timeout >/dev/null 2>&1; then T=timeout; elif command -v gtimeout >/dev/null 2>&1; then T=gtimeout; else T=""; fi
+	. "$BUILD/ev.sh"
+	ev start "$name"
 	if [ -n "$T" ]; then
-		"$T" "$TIMEOUT" "$bin" >"$BUILD/out_$name.txt" 2>"$BUILD/err_$name.txt"
+		B42_UNIT="$name" "$T" "$TIMEOUT" "$bin" >"$BUILD/out_$name.txt" 2>"$BUILD/err_$name.txt"
 	else
-		perl -e '$s = shift; $p = fork(); if (!$p) { exec @ARGV or exit 127 } $SIG{ALRM} = sub { kill 9, $p; waitpid $p, 0; exit 124 }; alarm $s; waitpid $p, 0; exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "$TIMEOUT" "$bin" >"$BUILD/out_$name.txt" 2>"$BUILD/err_$name.txt"
+		B42_UNIT="$name" perl -e '$s = shift; $p = fork(); if (!$p) { exec @ARGV or exit 127 } $SIG{ALRM} = sub { kill 9, $p; waitpid $p, 0; exit 124 }; alarm $s; waitpid $p, 0; exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "$TIMEOUT" "$bin" >"$BUILD/out_$name.txt" 2>"$BUILD/err_$name.txt"
 	fi
-	echo $? >"$BUILD/code_$name"
+	rc=$?
+	echo $rc >"$BUILD/code_$name"
+	if ev_on; then
+		n="$(tail -n 1 "$BUILD/out_$name.txt" 2>/dev/null)"
+		n="${n#*/}"
+		case "$n" in '' | *[!0-9]*) n=0 ;; esac
+		ev fin "$name" "$rc" "$n"
+	fi
 else
 	echo 1 >"$BUILD/cc_$name"
 fi
 EOF
+ev phase "tests"
 printf '%s\n' $wanted | xargs -n 1 -P "$JOBS" sh "$BUILD/test_one.sh"
-[ -n "${PROJ_PID:-}" ] && project_report
+if [ -n "${PROJ_PID:-}" ]; then
+	ev phase "Makefile et depot"
+	project_report
+fi
 echo
 
 # ---- 5. un test = un programme, compile puis lance ---------------------------
@@ -612,6 +969,16 @@ for name in $wanted; do
 	head=""     # texte de la ligne de statut
 	extra=""    # lignes en dessous (deja indentees)
 	issues=0
+	# resultat definitif pour les evenements (e_* : le KO, i_* : un probleme de nom / prototype)
+	e_kind=""
+	e_ufile="-"
+	e_uline=0
+	e_aline=0
+	e_msg="-"
+	e_file="-"
+	e_line=0
+	e_expr="-"
+	i_kind=""
 	pdef=$(grep -lx "ft_$name" "$BUILD"/sym/*.txt 2>/dev/null | head -n 1)
 	pdef="$(basename "${pdef:-}" .txt)"
 
@@ -621,10 +988,15 @@ for name in $wanted; do
 		head="ft_$name.c ne compile pas (-Wall -Wextra -Werror)"
 		extra="$extra
 $(show_errors "$BUILD/err/ft_$name.txt" "$MAX_SHOWN")"
+		ev_on && {
+			cc_first_error "$BUILD/err/ft_$name.txt"
+			set_ko compile "ft_$name.c" "$cc_line" 0 "Compilation|$cc_msg"
+		}
 	elif [ -z "$pdef" ]; then
 		if [ -f "$src" ] && ! grep -qxF "ft_$name.c" "$BUILD/dir.txt"; then
 			status=KO
 			head="ft_$name.c : mal nomme (trouve : $(grep -ix "ft_$name.c" "$BUILD/dir.txt" | head -n 1)), renomme-le : le testeur ne compile que ft_*.c"
+			ev_on && set_ko file "$(grep -ix "ft_$name.c" "$BUILD/dir.txt" | head -n 1)" 0 0 "Nom de fichier|ft_$name.c mal nomme : le testeur ne compile que ft_*.c"
 		elif [ ! -f "$src" ]; then
 			status=SKIP
 			head="pas encore codee (ft_$name.c absent)"
@@ -633,6 +1005,7 @@ $(show_errors "$BUILD/err/ft_$name.txt" "$MAX_SHOWN")"
 			head="ft_$name.c ne definit pas ft_$name"
 			extra="$extra
         il definit : $(tr '\n' ' ' <"$BUILD/sym/ft_$name.txt")(faute de frappe dans le nom ?)"
+			ev_on && set_ko file "ft_$name.c" "$(def_line "$name")" 0 "Fonction absente|ft_$name.c ne definit pas ft_$name (il definit : $(tr '\n' ' ' <"$BUILD/sym/ft_$name.txt"))"
 		else
 			status=SKIP
 			head="pas encore codee (ft_$name.c ne contient aucune fonction)"
@@ -645,6 +1018,7 @@ $(show_errors "$BUILD/err/ft_$name.txt" "$MAX_SHOWN")"
 			issues=$((issues + 1))
 			extra="$extra
         nom de fichier : ft_$name est definie dans $pdef.c, doit etre dans ft_$name.c"
+			ev_on && set_issue file "$pdef.c" 0 0 "Nom de fichier|ft_$name est definie dans $pdef.c, doit etre dans ft_$name.c"
 		fi
 		proto_of "$name"
 		found="$(found_proto "$name")"
@@ -654,11 +1028,13 @@ $(show_errors "$BUILD/err/ft_$name.txt" "$MAX_SHOWN")"
 				head="ft_$name n'est pas declaree dans libft.h"
 				extra="$extra
         a ajouter : $p_sig;"
+				ev_on && set_ko file libft.h 0 0 "Header|ft_$name n'est pas declaree dans libft.h (a ajouter : $p_sig;)"
 			elif grep -qx "$name" "$BUILD/proto_bad.txt"; then
 				issues=$((issues + 1))
 				extra="$extra
         prototype : attendu $p_sig
                     trouve  $found"
+				ev_on && set_issue file libft.h 0 0 "Prototype|attendu $p_sig, trouve $found"
 			fi
 		fi
 	fi
@@ -683,6 +1059,7 @@ $(show_errors "$BUILD/err/ft_$name.txt" "$MAX_SHOWN")"
 					head="symbole non defini :$others"
 					extra="$extra
         ft_$name l'utilise mais aucun ft_*.c ne le definit (fichier qui ne s'appelle pas ft_*.c ? le testeur ne compile que ft_*.c)"
+					ev_on && set_ko compile - 0 0 "Symbole non defini|$others : aucun ft_*.c ne le definit"
 				else
 					status=SKIP
 					head="depend de$deps (pas encore codee) : pas testable"
@@ -692,16 +1069,19 @@ $(show_errors "$BUILD/err/ft_$name.txt" "$MAX_SHOWN")"
 				head="symbole defini 2 fois (un main() ou une fonction en double dans ta libft ?)"
 				extra="$extra
 $(grep 'duplicate symbol\|multiple definition' "$BUILD/err/test_$name.txt" | short | head -n 3 | sed 's/^/        /')"
+				ev_on && set_ko compile - 0 0 "Symbole en double|un main() ou une fonction en double dans ta libft ?"
 			else
 				status=KO
 				head="le test ne compile pas : probablement un prototype different de libft.h"
 				extra="$extra
 $(show_errors "$BUILD/err/test_$name.txt" 3)"
+				ev_on && set_ko compile - 0 0 "Le test ne compile pas|probablement un prototype different de libft.h"
 			fi
 		else
 			code="$(cat "$BUILD/code_$name")"
 			if [ "$code" = 124 ]; then
 				# timeout : la machine etait peut-etre chargee par les autres tests, on relance celui-la seul
+				ev_on && export B42_UNIT="$name"
 				run_timeout "$TIMEOUT" "$bin" >"$BUILD/out_$name.txt" 2>"$BUILD/err_$name.txt"
 				code=$?
 			fi
@@ -736,6 +1116,7 @@ $(show_errors "$BUILD/err/test_$name.txt" 3)"
 				head="plantage (code $code)"
 				;;
 			esac
+			ev_on && [ "$status" = KO ] && run_ko
 			if [ "$status" = KO ]; then
 				body="$(decorate "$BUILD/err_$name.txt" "$test_c")"
 				if [ -z "$body" ] && [ "$status" = KO ]; then
@@ -750,6 +1131,7 @@ $(show_errors "$BUILD/err/test_$name.txt" 3)"
 	if [ "$status" = OK ] && [ "$issues" -gt 0 ]; then
 		status=KO
 		head="ft_$name  $counts OK mais non conforme au sujet :"
+		ev_on && set_ko "$i_kind" "$i_ufile" "$i_uline" "$i_aline" "$i_msg"
 	elif [ "$status" = KO ] && [ "$issues" -gt 0 ]; then
 		: # deja liste dans $extra
 	fi
@@ -759,6 +1141,7 @@ $(show_errors "$BUILD/err/test_$name.txt" 3)"
 	OK)
 		printf "${GREEN}[ OK ]${RESET} %s\n" "$head"
 		passed=$((passed + 1))
+		ev ok "$name" "${counts#*/}"
 		if [ "$VERBOSE" = 1 ]; then
 			describe "$test_c" | while IFS= read -r l; do printf "        ${DIM}%s${RESET}\n" "$l"; done
 		fi
@@ -767,6 +1150,7 @@ $(show_errors "$BUILD/err/test_$name.txt" 3)"
 	SKIP)
 		printf "${YELLOW}[ -- ]${RESET} ft_%s : %s\n" "$name" "$head"
 		skipped=$((skipped + 1))
+		ev skip "$name" "$head"
 		;;
 	KO)
 		case "$head" in
@@ -775,6 +1159,7 @@ $(show_errors "$BUILD/err/test_$name.txt" 3)"
 		esac
 		failed=$((failed + 1))
 		ko_list="$ko_list $name"
+		ev_on && emit_ko
 		detailed=$((detailed + 1))
 		if [ "$detailed" -le "$MAX_FUNCS" ]; then
 			printf "        ${DIM}%s${RESET}\n" "$(describe "$test_c" | head -n 1)"
@@ -784,6 +1169,7 @@ $(show_errors "$BUILD/err/test_$name.txt" 3)"
 			printf '%s\n' "$extra" | sed '/^[[:space:]]*$/d' | head -n 2
 			printf "        ${DIM}(details : ./run_tests.sh %s)${RESET}\n" "$name"
 		fi
+		ev_on && [ "$e_kind" = value ] && cov_run "$name"
 		;;
 	esac
 done
@@ -799,4 +1185,5 @@ if [ -n "$ko_list" ]; then
 	printf "A revoir :%s\n" "$ko_list"
 	printf "${DIM}relancer avec le detail : ./run_tests.sh -v%s%s${RESET}\n" "$([ "$NULLMODE" = 1 ] && echo ' --null')" "$(echo $ko_list | cut -d' ' -f1-4 | sed 's/^/ /')"
 fi
+ev done "$passed" "$failed" "$skipped"
 [ "$failed" -eq 0 ] && [ "$pre" -eq 0 ]

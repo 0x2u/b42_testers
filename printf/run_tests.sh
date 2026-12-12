@@ -127,6 +127,8 @@ JOBS="$( (nproc || sysctl -n hw.ncpu || echo 4) 2>/dev/null | head -n 1)"
 case "$JOBS" in '' | *[!0-9]* | 0) JOBS=4 ;; esac
 
 START="$PWD" # le dossier d'ou tu lances le script (ton ft_printf)
+case "${B42_EVENTS:-}" in '') unset B42_EVENTS ;; /*) ;; *) B42_EVENTS="$START/$B42_EVENTS" ;; esac
+[ -z "${B42_EVENTS:-}" ] || export B42_EVENTS
 cd "$(dirname "$0")" || exit 1
 HERE="$(pwd)"
 PRINTF="${PRINTF:-$START}"
@@ -144,6 +146,7 @@ TESTDIR="tests"
 pre=0
 pre_ko() {
 	printf "${RED}[ !! ]${RESET} %s\n" "$1"
+	ev pre ko "$1"
 	pre=$((pre + 1))
 }
 
@@ -355,12 +358,77 @@ project_report() {
 			esac
 		done <"$BUILD/proj.txt"
 	else
+		ev pre ok "Makefile et depot : regles, pas de relink, cc -Wall -Wextra -Werror, ar, libftprintf.a, README"
 		printf "${GREEN}[ OK ]${RESET} Makefile et depot : regles, pas de relink, cc -Wall -Wextra -Werror, ar, libftprintf.a, README\n"
 	fi
 }
 
 rm -rf "$BUILD"
 mkdir -p "$BUILD/obj" "$BUILD/err"
+# evenements pour b42ui (ui/PROTOCOL.md) : sans B42_EVENTS, ev ne fait rien. Partage avec test_one.sh.
+cat >"$BUILD/ev.sh" <<'EOF'
+TAB="$(printf '\t')"
+evc() { printf '%s' "$1" | tr '\t\r\n' '   ' | LC_ALL=C cut -b1-160; }
+ev() {
+	[ -n "${B42_EVENTS:-}" ] || return 0
+	_l="$1"
+	shift
+	for _f in "$@"; do _l="$_l$TAB$(evc "$_f")"; done
+	printf '%s\n' "$_l" >>"$B42_EVENTS"
+}
+label() { case "$1" in percent) echo "%%" ;; hexlow) echo "%x" ;; hexup) echo "%X" ;; mix | malloc | big | ub) echo "$1" ;; *) echo "%$1" ;; esac; }
+EOF
+. "$BUILD/ev.sh"
+if [ -n "${B42_EVENTS:-}" ]; then
+	: >"$B42_EVENTS"
+	shown="$PRINTF"
+	case "$PRINTF" in "$HOME"/*) shown="~${PRINTF#"$HOME"}" ;; esac
+	ev hello printf "$shown" "${KINDS:--}" "$PRINTF" "$HERE"
+	cur_group=""
+	declared=" "
+	for name in $wanted; do
+		case "$name" in mix | malloc | big) g="robustesse" ;; ub) g="hors sujet" ;; *) g="conversions" ;; esac
+		[ "$g" = "$cur_group" ] || { ev group "$g"; cur_group="$g"; }
+		case "$declared" in *" $name "*) continue ;; esac
+		declared="$declared$name "
+		ev fn "$(label "$name")"
+	done
+	ev layout grid
+fi
+# ev_abort <kind> <titre|explication> : plus aucun test ne sera lance, tout est KO
+ev_abort() {
+	[ -n "${B42_EVENTS:-}" ] || return 0
+	n_abort=0
+	declared=" "
+	a_kind="$1"
+	a_msg="$2"
+	a_uf="-"
+	a_ul=0
+	# un de tes .c ne compile pas : on montre sa premiere erreur
+	a_failed="$(ls "$BUILD"/err/*.failed 2>/dev/null | head -n 1)"
+	if [ -n "$a_failed" ]; then
+		a_first="$(grep -m 1 'error' "$BUILD/err/$(basename "$a_failed" .failed).txt")"
+		if [ -n "$a_first" ]; then
+			a_txt="${a_first#*error: }"
+			a_kind=compile
+			a_msg="Erreur de compilation|$a_txt"
+			case "$a_txt" in *"No such file"*) a_kind=file; a_msg="Fichier absent|$a_txt" ;; esac
+			a_path="${a_first%%:*}"
+			a_rest="${a_first#*:}"
+			a_ul="${a_rest%%:*}"
+			case "$a_ul" in '' | *[!0-9]*) a_ul=0 ;; esac
+			case "$a_path" in "$PRINTF"/*) a_uf="${a_path#"$PRINTF"/}" ;; *) a_uf="$(cat "$a_failed")"; a_ul=0 ;; esac
+			a_msg="$(printf '%s' "$a_msg" | sed 's/|/ /2g')"
+		fi
+	fi
+	for name in $wanted; do
+		case "$declared" in *" $name "*) continue ;; esac
+		declared="$declared$name "
+		ev ko "$(label "$name")" - 0 - - - "$a_kind" "$a_uf" "$a_ul" 0 "$a_msg"
+		n_abort=$((n_abort + 1))
+	done
+	ev done 0 "$n_abort" 0
+}
 printf "printf_test  %s  ${DIM}(sanitizers : %s)${RESET}\n" "$PRINTF" "${KINDS:-aucun}"
 
 # les dossiers qui contiennent des .h (libft/ compris) : -I pour tout
@@ -369,11 +437,13 @@ for d in $(find "$PRINTF" -name '*.h' -not -path '*/.git/*' -not -path "$HERE/*"
 	incs="$incs -I$d"
 done
 
+[ "$UB" = 0 ] && ev phase "verification du sujet : ft_printf.h, Makefile, depot"
 # ---- 1. le sujet : fichiers, header -----------------------------------------------
 if [ "$UB" = 0 ]; then
 	printf '%s\n' ft_printf.h Makefile >"$BUILD/expected.txt"
 	ls -1A "$PRINTF" >"$BUILD/dir.txt"
 	names_check "$BUILD/expected.txt" "$BUILD/dir.txt" >"$BUILD/names.txt"
+	pre0=$pre
 	while IFS="$(printf '\t')" read -r kind a b; do
 		case "$kind" in
 		MISSING) pre_ko "$a : absent a la racine de $PRINTF" ;;
@@ -381,6 +451,7 @@ if [ "$UB" = 0 ]; then
 		SIMILAR) pre_ko "$a : ressemble a $b (absent) : mauvais nom de fichier ?" ;;
 		esac
 	done <"$BUILD/names.txt"
+	[ "$pre" = "$pre0" ] && ev pre ok "ft_printf.h et Makefile presents a la racine"
 	# le header doit s'appeler ft_printf.h : s'il est mal nomme mais present sous un nom proche, on le teste quand meme
 	if [ ! -f "$PRINTF/ft_printf.h" ]; then
 		alt=$(awk -F'\t' '($1 == "SIMILAR" || $1 == "CASE") && $2 ~ /\.[hH]$/ { print $2; exit }' "$BUILD/names.txt")
@@ -389,6 +460,7 @@ if [ "$UB" = 0 ]; then
 	HDR="${HDR:-ft_printf.h}"
 	if [ -f "$PRINTF/$HDR" ]; then
 		hdr_ok=1
+		pre0=$pre
 		printf '#include "%s"\nint main(void) { return 0; }\n' "$HDR" >"$BUILD/hdr1.c"
 		printf '#include "%s"\n#include "%s"\nint main(void) { return 0; }\n' "$HDR" "$HDR" >"$BUILD/hdr2.c"
 		if ! cc -fsyntax-only -I"$PRINTF" $incs "$BUILD/hdr1.c" 2>"$BUILD/err/hdr1.txt"; then
@@ -407,6 +479,7 @@ if [ "$UB" = 0 ]; then
 				pre_ko "$HDR : prototype different du sujet : attendu  int ft_printf(const char *, ...), trouve  $found"
 			fi
 		fi
+		[ "$pre" = "$pre0" ] && ev pre ok "$HDR : compile seul, garde d'inclusion, prototype de ft_printf"
 	fi
 	# le Makefile et le depot se verifient en parallele du reste
 	PROJ_PID=""
@@ -415,6 +488,7 @@ if [ "$UB" = 0 ]; then
 fi
 
 # ---- 2. compilation de tes sources (flags du sujet + sanitizers), un fichier par processus --------
+ev phase "compilation de ton ft_printf (-Wall -Wextra -Werror, sanitizers)"
 [ "$OS" = "Darwin" ] && cc -c tests/real_wrap.c -o "$BUILD/real_wrap.o"
 export SAN WRAP WRAPLD PRINTF BUILD TESTDIR TIMEOUT SYM HERE
 export INCS="$incs"
@@ -445,17 +519,21 @@ for f in "$BUILD"/err/*.failed; do
 done
 if [ "$nfiles" -eq 0 ]; then
 	printf "${RED}Aucun .c compile dans %s${RESET}\n" "$PRINTF"
+	ev_abort compile "Rien ne compile|aucun .c de ton projet n'a pu etre compile"
 	exit 1
 fi
 ar rcs "$BUILD/libftprintf.a" "$BUILD"/obj/*.o 2>/dev/null
 if [ "$NM_OK" = 1 ] && ! nm "$BUILD/libftprintf.a" 2>/dev/null | grep -Eq " T _?ft_printf\$"; then
 	if [ "$broken" -gt 0 ]; then
 		printf "${RED}Aucun test lance : ft_printf n'est pas compile (erreurs ci-dessus)${RESET}\n"
+		ev_abort compile "ft_printf ne compile pas|erreurs de compilation dans tes .c (voir les verifications du haut)"
 	else
 		printf "${RED}ft_printf n'est defini dans aucun .c${RESET}\n"
+		ev_abort file "ft_printf absente|ft_printf n'est definie dans aucun .c"
 	fi
 	exit 1
 fi
+[ "$broken" -gt 0 ] || ev pre ok "tes .c compilent avec -Wall -Wextra -Werror"
 
 # fonctions externes : seulement write, malloc, free (et les fonctions de ta libft, qui sont dans le depot)
 if [ "$UB" = 0 ]; then
@@ -469,7 +547,11 @@ if [ "$UB" = 0 ]; then
 			grep -qx "$s" "$BUILD/defd.txt" && continue
 			bad="$bad $s"
 		done
-		[ -z "$bad" ] || pre_ko "fonction(s) interdite(s) :$bad : seulement $ALLOWED (et ta libft) sont autorisees"
+		if [ -z "$bad" ]; then
+			ev pre ok "fonctions externes : seulement $ALLOWED (et ta libft)"
+		else
+			pre_ko "fonction(s) interdite(s) :$bad : seulement $ALLOWED (et ta libft) sont autorisees"
+		fi
 	}
 fi
 
@@ -479,21 +561,30 @@ cat >"$BUILD/test_one.sh" <<'EOF'
 name="$1"
 test_c="$TESTDIR/test_$name.c"
 [ -f "$test_c" ] || exit 0
+. "$BUILD/ev.sh"
+lab="$(label "$name")"
+ev start "$lab"
 bin="$BUILD/test_$name"
 if cc -Wall -Wextra -Wno-unused-function -Wno-format-zero-length -Wno-format-overflow -Wno-format-truncation -Wno-format-security \
 	-Wno-format-nonliteral -Wno-unused-value $SAN $WRAP $INCS -Itests "$test_c" "$BUILD/libftprintf.a" $WRAPLD -o "$bin" 2>"$BUILD/cc_$name.txt"; then
 	echo 0 >"$BUILD/cc_$name"
 	if command -v timeout >/dev/null 2>&1; then T=timeout; elif command -v gtimeout >/dev/null 2>&1; then T=gtimeout; else T=""; fi
 	if [ -n "$T" ]; then
-		"$T" "$TIMEOUT" "$bin" >"$BUILD/out_$name.txt" 2>"$BUILD/err_$name.txt"
+		B42_UNIT="$lab" B42_CUR="$BUILD/cur_$name" "$T" "$TIMEOUT" "$bin" >"$BUILD/out_$name.txt" 2>"$BUILD/err_$name.txt"
 	else
-		perl -e '$s = shift; $p = fork(); if (!$p) { exec @ARGV or exit 127 } $SIG{ALRM} = sub { kill 9, $p; waitpid $p, 0; exit 124 }; alarm $s; waitpid $p, 0; exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "$TIMEOUT" "$bin" >"$BUILD/out_$name.txt" 2>"$BUILD/err_$name.txt"
+		B42_UNIT="$lab" B42_CUR="$BUILD/cur_$name" perl -e '$s = shift; $p = fork(); if (!$p) { exec @ARGV or exit 127 } $SIG{ALRM} = sub { kill 9, $p; waitpid $p, 0; exit 124 }; alarm $s; waitpid $p, 0; exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "$TIMEOUT" "$bin" >"$BUILD/out_$name.txt" 2>"$BUILD/err_$name.txt"
 	fi
-	echo $? >"$BUILD/code_$name"
+	rc=$?
+	echo $rc >"$BUILD/code_$name"
+	nchk="$(tail -n 1 "$BUILD/out_$name.txt" 2>/dev/null)"
+	nchk="${nchk#*/}"
+	case "$nchk" in '' | *[!0-9]*) nchk=0 ;; esac
+	ev fin "$lab" "$rc" "$nchk"
 else
 	echo 1 >"$BUILD/cc_$name"
 fi
 EOF
+ev phase "tests : un programme par conversion, compile avec les sanitizers"
 printf '%s\n' $wanted | xargs -n 1 -P "$JOBS" sh "$BUILD/test_one.sh"
 [ -n "${PROJ_PID:-}" ] && project_report
 # va_list passe par valeur : marche sur x86_64 (PC de 42), pas sur ARM (Mac M1/M2...) ni sur d'autres plateformes
@@ -509,16 +600,210 @@ echo
 [ "$UB" = 1 ] && echo "Mode --ub : cas que le sujet ne precise pas (seulement : pas de plantage)"
 
 # ---- 4. affichage par test -------------------------------------------------------
-label() { case "$1" in percent) echo "%%" ;; hexlow) echo "%x" ;; hexup) echo "%X" ;; mix | malloc | big | ub) echo "$1" ;; *) echo "%$1" ;; esac; }
 passed=0
 failed=0
+skipped=0
 ko_list=""
 detailed=0
+
+# san_parse <stderr du test> : une ligne (tab) ty rw sz wh ufile uline aline tline octets blocs texte, "-"/0 si inconnu
+san_parse() {
+	awk -v p="$PRINTF/" '
+	function rel(f) { return substr(f, length(p) + 1) }
+	function frame(   t, a, n, loc, f, l) {
+		t = $0; sub(/^[ \t]*#[0-9]+ 0x[0-9a-f]+ in /, "", t)
+		n = split(t, a, " "); loc = a[n]
+		if (loc ~ /:[0-9]+:[0-9]+$/) sub(/:[0-9]+$/, "", loc)
+		if (loc !~ /:[0-9]+$/) return
+		l = loc; sub(/^.*:/, "", l); f = loc; sub(/:[0-9]+$/, "", f)
+		if (f ~ /(^|\/)tests\/(ub\/)?test_[A-Za-z0-9_]+\.c$/) { if (!tl && sect != "freed") tl = l }
+		else if (index(f, p) == 1) {
+			if (sect == "err") { if (!uf) { uf = rel(f); ul = l } }
+			else if (sect == "alloc" || sect == "leak") { if (!af) { af = l; afile = rel(f) } }
+		}
+	}
+	BEGIN { OFS = "\t"; sect = "err" }
+	/ERROR: LeakSanitizer/ { if (!ty) ty = "leak"; sect = "err"; next }
+	/ERROR: AddressSanitizer: / {
+		if (!ty) {
+			t = $0; sub(/^.*AddressSanitizer: /, "", t)
+			if (t ~ /^attempting double-free/) ty = "double-free"
+			else if (t ~ /^attempting free on address/) ty = "bad-free"
+			else { sub(/[ :].*$/, "", t); ty = t }
+		}
+		sect = "err"; next
+	}
+	/runtime error: / {
+		if (match($0, /[^ ]+:[0-9]+:[0-9]+: runtime error: /)) {
+			m = substr($0, RSTART, RLENGTH); if (!ub) ub = substr($0, RSTART + RLENGTH)
+			loc = m; sub(/: runtime error: $/, "", loc); sub(/:[0-9]+$/, "", loc)
+			l = loc; sub(/^.*:/, "", l); f = loc; sub(/:[0-9]+$/, "", f)
+			if (!ty) { ty = "ubsan"; if (index(f, p) == 1) { uf = rel(f); ul = l } }
+		}
+		sect = "err"; next
+	}
+	/allocated by thread/ { sect = "alloc"; next }
+	/freed by thread/ { sect = "freed"; next }
+	/(Direct|Indirect) leak of/ { sect = "leak"; next }
+	/^[ \t]*(READ|WRITE) of size/ { if (!rw) { rw = $1; sz = $4 } next }
+	/ bytes (after|before|inside)/ { if (!wh) { wh = ($0 ~ / bytes after /) ? "after" : ($0 ~ / bytes before /) ? "before" : "inside" } next }
+	/^[ \t]*#[0-9]+ 0x/ { frame(); next }
+	/SUMMARY: .*byte\(s\) leaked in/ {
+		if (match($0, /[0-9]+ byte\(s\) leaked in [0-9]+ allocation\(s\)/)) { split(substr($0, RSTART, RLENGTH), a, " "); bl = a[1]; al = a[5] }
+		next
+	}
+	/^  fuite / { ty = "fuite"; al = $3; next }
+	/par exemple alloue dans / { ub = $NF; next }
+	END {
+		if (ty == "leak" && uf == "" && afile != "") { uf = afile; ul = af }
+		if (af != "" && afile != uf) af = 0   # aline : meme fichier que ufile, sinon 0
+		print (ty == "" ? "-" : ty), (rw == "" ? "-" : rw), (sz == "" ? "-" : sz), (wh == "" ? "-" : wh), (uf == "" ? "-" : uf), ul + 0, af + 0, tl + 0, (bl == "" ? 0 : bl), (al == "" ? 0 : al), (ub == "" ? "-" : ub)
+	}' "$1"
+}
+
+# ev_fail <nom> <label> <test.c> <code de retour> : le ko d'une unite qui a plante, boucle, ou dont un sanitizer a parle
+ev_fail() {
+	[ -n "${B42_EVENTS:-}" ] || return 0
+	f_name="$1"
+	f_lab="$2"
+	f_tc="$3"
+	f_code="$4"
+	cf="$f_tc"
+	cl=0
+	ce="-"
+	if [ -s "$BUILD/cur_$f_name" ]; then
+		IFS="$TAB" read -r cf cl ce <"$BUILD/cur_$f_name"
+		case "$cl" in '' | *[!0-9]*) cl=0 ;; esac
+	fi
+	case "$f_code" in
+	1)
+		line="$(awk -F'\t' -v l="$f_lab" '$1 == "ko" && $2 == l { print; exit }' "$B42_EVENTS")"
+		if [ -n "$line" ]; then
+			printf '%s\n' "$line" >>"$B42_EVENTS"
+		else
+			ev ko "$f_lab" "$cf" "$cl" "$ce" - - value - 0 0 "-"
+		fi
+		return 0
+		;;
+	124)
+		ev ko "$f_lab" "$cf" "$cl" "$ce" - - timeout - 0 0 "Timeout|plus de ${TIMEOUT}s : boucle infinie ?"
+		return 0
+		;;
+	esac
+	parsed="$(san_parse "$BUILD/err_$f_name.txt")"
+	IFS="$TAB" read -r ty rw sz wh uf ul af tl bl al ub <<EOF
+$parsed
+EOF
+	if [ "$tl" != 0 ]; then
+		cf="$f_tc"
+		cl="$tl"
+		ce="$(sed -n "${tl}p" "$f_tc" | sed 's/^[[:space:]]*//')"
+	fi
+	un="octets"
+	[ "$sz" = 1 ] && un="octet"
+	case "$rw" in READ) verb="lecture" ;; WRITE) verb="ecriture" ;; *) verb="acces" ;; esac
+	case "$wh" in after) where="apres la fin du bloc" ;; before) where="avant le debut du bloc" ;; *) where="hors du bloc" ;; esac
+	kind=sanitizer
+	title="AddressSanitizer : $ty"
+	expl="erreur memoire detectee par AddressSanitizer"
+	case "$ty" in
+	-)
+		kind=crash
+		case "$f_code" in
+		134 | 6) title="Abort"; expl="abort() : free invalide, assert ?" ;;
+		138 | 139 | 10 | 11) title="Segfault"; expl="acces memoire invalide (pointeur NULL ?)" ;;
+		*) title="Plantage"; expl="code de retour $f_code" ;;
+		esac
+		;;
+	SEGV) kind=crash; title="Segfault"; expl="acces memoire invalide (pointeur NULL ou non initialise ?)" ;;
+	stack-overflow) kind=crash; title="Pile saturee"; expl="recursion sans fin ?" ;;
+	heap-buffer-overflow) expl="$verb de $sz $un $where" ;;
+	heap-use-after-free) expl="$verb de $sz $un dans un bloc deja libere" ;;
+	stack-buffer-overflow | stack-buffer-underflow) expl="$verb de $sz $un hors d'un tableau de la pile" ;;
+	global-buffer-overflow) expl="$verb de $sz $un hors d'une variable globale" ;;
+	stack-use-after-return | stack-use-after-scope) expl="variable locale utilisee apres la fin de sa portee" ;;
+	double-free) expl="free d'un bloc deja libere" ;;
+	bad-free) expl="free d'un pointeur qui ne vient pas de malloc" ;;
+	leak) title="LeakSanitizer : fuite memoire"; expl="$bl octet(s) alloue(s) puis jamais libere(s) ($al bloc(s))" ;;
+	fuite)
+		title="Fuite memoire"
+		expl="$al bloc(s) alloue(s) avec malloc, jamais libere(s)"
+		if [ "$ub" != - ] && [ "$uf" = - ]; then
+			hit="$(find "$PRINTF" -name '*.c' -not -path '*/.git/*' -not -path "$HERE/*" -exec grep -nE "^[A-Za-z_][A-Za-z_0-9 *]*[ *]$ub\(" {} /dev/null \; | head -n 1)"
+			if [ -n "$hit" ]; then
+				uf="${hit%%:*}"
+				ul="${hit#*:}"
+				ul="${ul%%:*}"
+				uf="${uf#"$PRINTF"/}"
+				af="$ul"
+			fi
+		fi
+		;;
+	ubsan)
+		title="UBSan : comportement indefini"
+		expl="$ub"
+		case "$ub" in
+		"load of null pointer"*) kind=crash; title="Segfault : pointeur NULL"; expl="lecture a travers un pointeur NULL" ;;
+		"store to null pointer"*) kind=crash; title="Segfault : pointeur NULL"; expl="ecriture a travers un pointeur NULL" ;;
+		esac
+		;;
+	esac
+	if [ "$kind" = sanitizer ] && { [ "$uf" = - ] || [ "$ul" = 0 ]; }; then
+		kind=crash
+	fi
+	title="$(printf '%s' "$title" | tr '|' '/')"
+	expl="$(printf '%s' "$expl" | tr '|' '/')"
+	ev ko "$f_lab" "$cf" "$cl" "$ce" - - "$kind" "$uf" "$ul" "$af" "$title|$expl"
+}
+
+# ev_compile <nom> <label> <test.c> <symboles non definis> : le test ne compile / ne lie pas
+ev_compile() {
+	[ -n "${B42_EVENTS:-}" ] || return 0
+	c_uf="-"
+	c_ul=0
+	c_file="$3"
+	c_line=0
+	c_kind=compile
+	c_errtxt="$BUILD/cc_$1.txt"
+	c_failed="$(ls "$BUILD"/err/*.failed 2>/dev/null | head -n 1)"
+	# un de tes .c ne compile pas : c'est lui la cause des symboles manquants
+	[ -n "$c_failed" ] && c_errtxt="$BUILD/err/$(basename "$c_failed" .failed).txt"
+	if [ -n "$4" ] && [ -z "$c_failed" ]; then
+		c_msg="Symbole non defini|$4 : une fonction appelee n'est dans aucun .c"
+	else
+		first="$(grep -m 1 'error' "$c_errtxt")"
+		c_txt="${first#*error: }"
+		c_path="${first%%:*}"
+		c_rest="${first#*:}"
+		c_l="${c_rest%%:*}"
+		case "$c_l" in '' | *[!0-9]*) c_l=0 ;; esac
+		case "$c_path" in
+		"$PRINTF"/*)
+			c_uf="${c_path#"$PRINTF"/}"
+			c_ul="$c_l"
+			;;
+		tests/*)
+			c_file="$c_path"
+			c_line="$c_l"
+			;;
+		esac
+		c_msg="Erreur de compilation|$c_txt"
+		case "$c_txt" in
+		*"No such file"*) c_kind=file; c_msg="Fichier absent|$c_txt" ;;
+		*"ft_printf"*"conflicting types"* | *"conflicting types for"*"ft_printf"* | *"implicit declaration of function"*"ft_printf"* | *"too many arguments"*"ft_printf"*) c_kind=file; c_msg="Prototype de ft_printf|$c_txt" ;;
+		esac
+	fi
+	c_msg="$(printf '%s' "$c_msg" | sed 's/|/ /2g')"
+	ev ko "$2" "$c_file" "$c_line" - - - "$c_kind" "$c_uf" "$c_ul" 0 "$c_msg"
+}
+
 for name in $wanted; do
 	test_c="$TESTDIR/test_$name.c"
 	lab="$(label "$name")"
 	if [ ! -f "$test_c" ]; then
 		printf "${RED}[ ?? ]${RESET} %s : test inconnu (pas de %s)\n" "$lab" "$test_c"
+		ev skip "$lab" "test inconnu (pas de $test_c)"
+		skipped=$((skipped + 1))
 		continue
 	fi
 	if [ "$(cat "$BUILD/cc_$name" 2>/dev/null)" != 0 ]; then
@@ -534,15 +819,21 @@ for name in $wanted; do
 			printf "${RED}[ KO ]${RESET} %-8s le test ne compile pas (ft_printf.h ?)\n" "$lab"
 			show_errors "$BUILD/cc_$name.txt" 3
 		fi
+		ev_compile "$name" "$lab" "$test_c" "$undef"
 		continue
 	fi
 	code="$(cat "$BUILD/code_$name")"
+	rerun=0
 	if [ "$code" = 124 ]; then
 		# timeout : la machine etait peut-etre chargee par les autres tests, on relance celui-la seul
 		run_timeout "$TIMEOUT" "$BUILD/test_$name" >"$BUILD/out_$name.txt" 2>"$BUILD/err_$name.txt"
 		code=$?
+		rerun=1
 	fi
 	counts="$(tail -n 1 "$BUILD/out_$name.txt" 2>/dev/null)"
+	nchk="${counts#*/}"
+	case "$nchk" in '' | *[!0-9]*) nchk=0 ;; esac
+	[ "$rerun" = 1 ] && ev fin "$lab" "$code" "$nchk"
 	case "$code" in
 	0)
 		if [ "${counts#*/}" = 0 ]; then
@@ -551,6 +842,7 @@ for name in $wanted; do
 			printf "${GREEN}[ OK ]${RESET} %-8s %s verifications\n" "$lab" "${counts#*/}"
 		fi
 		passed=$((passed + 1))
+		ev ok "$lab" "$nchk"
 		if [ "$VERBOSE" = 1 ]; then
 			describe "$test_c" | while IFS= read -r l; do printf "        ${DIM}%s${RESET}\n" "$l"; done
 		fi
@@ -566,6 +858,7 @@ for name in $wanted; do
 	failed=$((failed + 1))
 	ko_list="$ko_list $name"
 	printf "${RED}[ KO ]${RESET} %-8s %s\n" "$lab" "$head"
+	ev_fail "$name" "$lab" "$test_c" "$code"
 	detailed=$((detailed + 1))
 	if [ "$detailed" -le "$MAX_DETAIL" ]; then
 		printf "        ${DIM}%s${RESET}\n" "$(describe "$test_c" | head -n 1)"
@@ -576,6 +869,7 @@ for name in $wanted; do
 		printf "        ${DIM}(details : ./run_tests.sh %s)${RESET}\n" "$name"
 	fi
 done
+ev done "$passed" "$failed" "$skipped"
 
 # ---- 5. bilan --------------------------------------------------------------------
 echo

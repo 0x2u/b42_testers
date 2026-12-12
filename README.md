@@ -38,11 +38,18 @@ Tout s'installe dans `~/.b42` et la commande `b42` est ajoutée à ton `.bashrc`
 |---|---|
 | `b42` | lance le testeur du projet courant |
 | `b42 libft`, `b42 gnl`, `b42 printf` | nomme le projet (hors de son dossier) |
-| `b42 update` | retélécharge les testeurs |
+| `b42 --plain` | sortie classique, sans l'affichage en direct |
+| `b42 update` | retélécharge les testeurs et compile l'affichage |
 | `b42 where` | affiche où tout est installé |
 | `b42 help` | résume les commandes |
 
 Le code retour est celui du testeur : `b42 && git push` ne pousse que si tout passe. `NO_COLOR=1 b42` désactive les couleurs, et `B42_TESTERS` déplace le dossier des testeurs.
+
+## Affichage en direct
+
+Dans un terminal, `b42` ouvre un affichage plein écran : la grille des fonctions se remplit pendant les tests, et un panneau « debugger » montre le code du test et, sur un KO, **ta propre fonction avec la ligne fautive**. Touches : `flèches` pour se déplacer, `c` pour ton code, `Esc` pour revenir, `p` pour mettre en pause, `r` pour relancer l'unité choisie, `q` pour quitter. À la fermeture, le rapport classique s'affiche dans ton terminal.
+
+`b42 --plain` (ou `B42_PLAIN=1`) garde la sortie classique ; elle l'est aussi quand la sortie n'est pas un terminal. L'affichage demande un terminal et `cc` : `b42 update` le compile, et sans lui tout reste en mode classique.
 
 ## Les testeurs
 
